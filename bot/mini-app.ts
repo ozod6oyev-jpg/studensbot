@@ -325,6 +325,8 @@ export interface MiniAppResult {
 export interface MiniAppHandlerOptions {
   /** Bot tokeni — `initData` imzosini tekshirish uchun. */
   token: string;
+  /** Foydalanuvchi botdan foydalanishi mumkinmi (oq ro'yxat). Berilmasa — hamma. */
+  allow?: (chatId: number) => boolean;
   /** Matnni chizib, chatga yuboradigan funksiya. */
   send: (request: MiniAppRequest) => Promise<MiniAppResult>;
   /**
@@ -557,6 +559,11 @@ export function createMiniAppHandler(
     const chatId = check.user?.id;
     if (!chatId) {
       sendJson(response, 401, { ok: false, error: "foydalanuvchi aniqlanmadi" }, cors);
+      return;
+    }
+    // Oq ro'yxatda yo'q foydalanuvchi: hech qanday ma'lumot berilmaydi.
+    if (options.allow && !options.allow(chatId)) {
+      sendJson(response, 403, { ok: false, error: "ruxsat yo'q" }, cors);
       return;
     }
 

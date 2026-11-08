@@ -40,7 +40,8 @@
  * Env: TELEGRAM_BOT_TOKEN (majburiy), BOT_SECRET (ixtiyoriy), PORT (HTTP server uchun),
  *      BOT_DATA_DIR (standart: ./bot/data), TELEGRAM_API_BASE (o'z Bot API serveri),
  *      MINI_APP_URL (Studio'ning HTTPS manzili — Mini App uchun),
- *      MINI_APP_ALLOW_ORIGINS (ixtiyoriy: Mini App uchun qo'shimcha domenlar).
+ *      MINI_APP_ALLOW_ORIGINS (ixtiyoriy: Mini App uchun qo'shimcha domenlar),
+ *      ALLOWED_CHAT_IDS (ixtiyoriy oq ro'yxat: "111,222" — bot faqat shularga javob beradi).
  */
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -4476,9 +4477,30 @@ async function processUpdateSafely(update: TgUpdate): Promise<void> {
   }
 }
 
+/**
+ * Oq ro'yxat (`ALLOWED_CHAT_IDS=111,222` — vergul yoki bo'shliq bilan).
+ * Berilgan bo'lsa, bot faqat shu foydalanuvchilarga javob beradi; qolganlarga
+ * butunlay jim (xabar ham, xato ham yuborilmaydi). Bo'sh bo'lsa — hamma uchun ochiq.
+ */
+const ALLOWED_CHAT_IDS = new Set(
+  (process.env.ALLOWED_CHAT_IDS ?? "")
+    .split(/[\s,;]+/)
+    .map((value) => value.trim())
+    .filter((value) => /^-?\d+$/.test(value))
+    .map(Number),
+);
+
+/** Foydalanuvchi (chat) botdan foydalanishi mumkinmi. */
+function isAllowed(chatId: number | undefined): boolean {
+  if (ALLOWED_CHAT_IDS.size === 0) return true;
+  return typeof chatId === "number" && ALLOWED_CHAT_IDS.has(chatId);
+}
+
 /** Update'ni o'z chatining navbatiga qo'yadi (chatsiz update darhol bajariladi). */
 function dispatchUpdate(update: TgUpdate): void {
   const chatId = update.message?.chat?.id;
+  // Ro'yxatda yo'q foydalanuvchi — hech qanday javob yo'q.
+  if (!isAllowed(chatId) || !isAllowed(update.message?.from?.id ?? chatId)) return;
   if (typeof chatId !== "number") {
     void processUpdateSafely(update);
     return;
@@ -4551,6 +4573,7 @@ async function startHttpServer(options: { webhookBaseUrl?: string } = {}): Promi
     allowedOrigins,
     // Mini App amallari ham chat navbatiga tushadi: chatdagi xabar bilan bir
     // vaqtda kelgan Studio so'rovi daftarni ikki tomondan o'zgartirmasin.
+    allow: (chatId) => isAllowed(chatId),
     send: (request) => inChatQueue(request.chatId, () => sendMiniAppText(request)),
     state: (request) => inChatQueue(request.chatId, () => miniAppState(request)),
     notebook: (request) => inChatQueue(request.chatId, () => miniAppNotebook(request)),
