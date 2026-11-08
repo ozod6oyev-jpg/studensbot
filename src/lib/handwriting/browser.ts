@@ -7,7 +7,8 @@ import { FALLBACK_FONT_ID, FONT_LIBRARY, fontEntry } from "./fonts.generated";
  * ro'yxatga olinadi: brauzer faqat kerak bo'lgan shriftni yuklab oladi,
  * qolganlari tarmoqqa umuman chiqmaydi.
  */
-const fontUrls = import.meta.glob("../../assets/fonts/*.ttf", {
+// `.ttf` va `.otf` (CFF konturli) shriftlar — opentype.js ikkalasini ham o'qiydi.
+const fontUrls = import.meta.glob(["../../assets/fonts/*.ttf", "../../assets/fonts/*.otf"], {
   query: "?url",
   import: "default",
   eager: true,

@@ -34,6 +34,8 @@ interface LocalFont {
   id: string;
   file: string;
   label: string;
+  /** Toifa (berilmasa — «ozbek», ya'ni o'zimiz yasagan qo'lyozma). */
+  category?: Category;
 }
 
 interface Candidate {
@@ -229,7 +231,7 @@ async function main(): Promise<void> {
         dir: `local/${item.id}`,
         files: [item.file],
         label: item.label,
-        category: "ozbek" as const,
+        category: item.category && CATEGORIES.includes(item.category) ? item.category : ("ozbek" as const),
         license: "",
         local: true,
       }))
