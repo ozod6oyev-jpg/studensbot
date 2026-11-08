@@ -18,7 +18,7 @@ import * as opentype from "opentype.js";
 import { chaikin, simplify, traceContours } from "../glyph-extract";
 import type { SampleImage } from "../sample";
 import { prepare, rotateImage, ruleOrientation } from "./prepare";
-import { blobs, findRules, groupLines, inkMask, ruleSpacing, ruleY, splitTokens, type Blob, type Token } from "./segment";
+import { blobs, findRules, groupLines, inkMask, ruleSpacing, ruleY, splitTokens, type Token } from "./segment";
 import { estimateSlant, splitWord, wordPixels } from "./word-split";
 
 type Point = { x: number; y: number };
