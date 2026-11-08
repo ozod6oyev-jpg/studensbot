@@ -355,11 +355,14 @@ async function main(): Promise<void> {
     const greetingKeys = keyboardLabels(greeting?.markup ?? "");
     assert(Boolean(greeting), "birinchi /start da salomlashuv yuborildi");
     // Chat ID tugmasi menyudan olib tashlangan: oddiy foydalanuvchiga u kerak emas.
+    // Salomlashuv matni tilga olgan «📚 Daftarlar» va «➕ Yangi daftar» ham menyuda bor.
     assert(
-      greetingKeys.length === 3 &&
-        [BTN.text, BTN.settings, BTN.help].every((label) => greetingKeys.includes(label)) &&
+      greetingKeys.length === 5 &&
+        [BTN.text, BTN.settings, BTN.help, "📚 Daftarlar", "➕ Yangi daftar"].every((label) =>
+          greetingKeys.includes(label),
+        ) &&
         !greetingKeys.includes(BTN.chatId),
-      `pastdagi menyuda 3 ta tugma bor, Chat ID tugmasi yo'q (${greetingKeys.join(", ")})`,
+      `pastdagi menyuda 5 ta tugma bor, Chat ID tugmasi yo'q (${greetingKeys.join(", ")})`,
     );
     assert(
       (greeting?.markup ?? "").includes('"resize_keyboard":true'),
@@ -1497,6 +1500,44 @@ async function main(): Promise<void> {
     assert(
       parsedStyles.styles.filter((record) => record.chatId === OTHER_CHAT_ID).length === 0,
       "boshqa chatda uslub paydo bo'lmadi (egalik tekshirildi)",
+    );
+
+    console.log("\n=== 35-holat: raqam bilan boshlanadigan oddiy matn sozlama emas — daftarga yoziladi ===");
+    const greetingsBefore = countTexts("Assalomu alaykum");
+    send("/start");
+    await waitFor(() => countTexts("Assalomu alaykum") > greetingsBefore, 20000, "salomlashuv (35-holat)");
+    const sizeChangesBefore = countTexts("✅ O'lcham");
+    const fontChangesBefore = countTexts("✅ Yozuv uslubi");
+    const inkChangesBefore = countTexts("✅ Siyoh rangi");
+    const photosBeforePlain = mock.photos.length;
+    send("34");
+    await waitFor(() => mock.photos.length > photosBeforePlain, 60000, "«34» daftarga yozildi");
+    const photosBeforeDate = mock.photos.length;
+    send("1 sentyabr bilimlar kuni");
+    await waitFor(() => mock.photos.length > photosBeforeDate, 60000, "«1 sentyabr ...» daftarga yozildi");
+    const photosBeforeInk = mock.photos.length;
+    send("Qora");
+    await waitFor(() => mock.photos.length > photosBeforeInk, 60000, "«Qora» daftarga yozildi");
+    assert(
+      countTexts("✅ O'lcham") === sizeChangesBefore &&
+        countTexts("✅ Yozuv uslubi") === fontChangesBefore &&
+        countTexts("✅ Siyoh rangi") === inkChangesBefore,
+      "«34», «1 sentyabr ...», «Qora» sozlamani o'zgartirmadi",
+    );
+    const allSideText = [...(await readSideTexts()).values()].join("\n");
+    assert(
+      allSideText.includes("34") && allSideText.includes("1 sentyabr bilimlar kuni") && allSideText.includes("Qora"),
+      "uchala matn ham daftar betiga yozildi",
+    );
+    const storedNotebooks = JSON.parse(await readFile(join(dataDir, "notebooks.json"), "utf8")) as {
+      notebooks: { sides: { text: string; style?: { font?: string; fontSize?: number } }[] }[];
+    };
+    const writtenSide = storedNotebooks.notebooks
+      .flatMap((notebook) => notebook.sides)
+      .find((side) => side.text.includes("1 sentyabr bilimlar kuni"));
+    assert(
+      Boolean(writtenSide?.style?.font) && typeof writtenSide?.style?.fontSize === "number",
+      `bet o'zi yozilgan uslubni saqlaydi (${JSON.stringify(writtenSide?.style ?? null)})`,
     );
 
     console.log(

@@ -33,7 +33,12 @@ const DEBOUNCE_MS = 250;
  * Matn yoki sozlamalar o'zgargach ~250 ms kutib, daftar rasmini brauzerda chizadi.
  * Eski (kechikib kelgan) natija yangisini ustidan yozmasligi kafolatlanadi.
  */
-export function useNotebookRender(text: string, style: Partial<NotebookStyle>): NotebookRenderState {
+export function useNotebookRender(
+  text: string,
+  style: Partial<NotebookStyle>,
+  options: { renderEmpty?: boolean } = {},
+): NotebookRenderState {
+  const renderEmpty = options.renderEmpty === true;
   const [state, setState] = useState<NotebookRenderState>(IDLE);
 
   const sequenceRef = useRef(0);
@@ -66,7 +71,9 @@ export function useNotebookRender(text: string, style: Partial<NotebookStyle>): 
   useEffect(() => {
     const trimmed = text.trim();
 
-    if (!trimmed) {
+    // `renderEmpty` — bo'sh bet ham chiziladi (qog'oz, chiziqlar, chegara): qator
+    // tanlash uchun varaqa haqiqiy geometriyada ko'rinishi kerak.
+    if (!trimmed && !renderEmpty) {
       sequenceRef.current += 1;
       staleRef.current.push(...urlsRef.current);
       urlsRef.current = [];
@@ -115,7 +122,7 @@ export function useNotebookRender(text: string, style: Partial<NotebookStyle>): 
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [text, styleKey]);
+  }, [text, styleKey, renderEmpty]);
 
   return state;
 }

@@ -71,6 +71,13 @@ export function useMiniApp() {
     status: "idle",
     message: null,
   });
+  /**
+   * Daftar o'zgarishlari hisoblagichi: har bir muvaffaqiyatli yozuv yoki
+   * daftar amali (undo, o'chirish...) uni oshiradi. Kitob ko'rinishi shunga
+   * qarab qayta o'qiladi — betlar soni o'zgarmasa ham (masalan, undo bet
+   * matnini qaytarganda) eski ko'rinish qolib ketmaydi.
+   */
+  const [revision, setRevision] = useState(0);
 
   /**
    * `reloadState` ning eng oxirgi nusxasi.
@@ -175,6 +182,7 @@ export function useMiniApp() {
       if (result.ok) haptic("success");
       else haptic("error");
       setSend({ status: result.ok ? "sent" : "error", message: result.message });
+      if (result.ok) setRevision((prev) => prev + 1);
       // Yozilgandan keyin daftar o'zgaradi (bet band bo'ldi, keyingi qator surildi):
       // Studio eski varaqani va eski qatorni ko'rsatib qolmasligi kerak.
       if (result.ok) await reloadStateRef.current(payload.notebookId ?? undefined);
@@ -193,6 +201,7 @@ export function useMiniApp() {
       const result = await postNotebookAction(payload);
       haptic(result.ok ? "success" : "error");
       setNotebook({ status: result.ok ? "done" : "error", message: result.message });
+      if (result.ok) setRevision((prev) => prev + 1);
       if (result.ok) await reloadState(result.notebookId ?? undefined);
       return result;
     },
@@ -227,6 +236,8 @@ export function useMiniApp() {
     manageNotebook,
     /** Daftar amali bajarilmoqda (tugmalarni bloklash uchun). */
     notebookBusy: notebook.status === "working",
+    /** Daftar o'zgarishlari hisoblagichi (ko'rinishlarni yangilash uchun). */
+    revision,
     reset,
     close,
   };

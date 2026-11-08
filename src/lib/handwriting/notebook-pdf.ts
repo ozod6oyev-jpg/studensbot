@@ -17,6 +17,11 @@ export interface NotebookPdfSide {
   text: string;
   /** Varaqning tomoni: old (chegara chapda) yoki orqa (chegara o'ngda). */
   side: PageSide;
+  /**
+   * Shu bet yozilgan uslub (shrift, o'lcham, siyoh). Berilmasa — umumiy
+   * `style`. Daftar betlari turli vaqtda turli uslubda yozilgan bo'lishi mumkin.
+   */
+  style?: Partial<NotebookStyle>;
 }
 
 export interface NotebookPdfInput {
@@ -99,7 +104,7 @@ export async function renderNotebookPdf(
     const side = input.sides[index];
     const result = await renderNotebook({
       text: side.text,
-      style: { ...style, startSide: side.side },
+      style: { ...style, ...(side.style ?? {}), startSide: side.side },
       fonts: input.fonts,
     });
     for (const page of result.pages) {

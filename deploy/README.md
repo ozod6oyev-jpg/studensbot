@@ -539,6 +539,9 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        # «Uslubimni nusxalash» namunasi suratlari bilan keladi (12 MB gacha);
+        # nginx standart chegarasi 1 MB — usiz so'rov 413 xatosi bilan qaytadi.
+        client_max_body_size 20m;
     }
 
     # Faqat webhook rejimida ishlatilsa kerak bo'ladi
@@ -643,6 +646,9 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        # «Uslubimni nusxalash» namunasi suratlari bilan keladi (12 MB gacha);
+        # nginx standart chegarasi 1 MB — usiz so'rov 413 xatosi bilan qaytadi.
+        client_max_body_size 20m;
     }
 
     # Faqat webhook rejimida kerak bo'ladi

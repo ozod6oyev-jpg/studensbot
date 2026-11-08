@@ -76,8 +76,12 @@ export function MiniAppWriter({
   const style = { ...DEFAULT_STYLE, ...(state?.style ?? {}) };
   const pageSize = pageSizeFor(style.pageFormat);
   const rows = lineRowsFor(style.pageFormat, style.lineGap);
-  // Bet bo'sh bo'lsa rasm chizilmaydi — o'rniga varaqa foni ko'rsatiladi.
-  const rendered = useNotebookRender(side?.text ?? "", style);
+  // Bet bo'sh bo'lsa ham haqiqiy varaqa chiziladi. Avval o'rniga CSS fon
+  // qo'yilardi — uning chiziqlari oralig'i qat'iy (28px) bo'lib, qator
+  // tugmalari (`lineRowsFor`, daftarning `lineGap` i bo'yicha) chiziqlarga
+  // to'g'ri kelmasdi: bitta chiziqqa ikkita raqam tushardi, qog'oz turi ham
+  // (katak/oq) hisobga olinmasdi.
+  const rendered = useNotebookRender(side?.text ?? "", style, { renderEmpty: Boolean(side) });
   const page = rendered.pages[0];
 
   /** Ochilgan kichik shakl: yangi daftar, nomlash yoki o'chirishni tasdiqlash. */
@@ -398,10 +402,13 @@ export function MiniAppWriter({
               {page ? (
                 <img src={page.url} alt={`${side.sideIndex + 1}-bet`} className="w-full" />
               ) : (
+                // Varaqa chizilguncha bo'sh joy (o'lchami varaqaniki — tugmalar siljimasin).
                 <div
-                  className="paper-lined w-full"
+                  className="flex w-full items-center justify-center bg-white"
                   style={{ aspectRatio: `${pageSize.width} / ${pageSize.height}` }}
-                />
+                >
+                  <Loader2 className="h-5 w-5 animate-spin text-pencil/40" />
+                </div>
               )}
 
               {rows.map((row, index) => {

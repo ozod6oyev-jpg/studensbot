@@ -306,6 +306,8 @@ export interface MiniAppResult {
   line?: number;
   /** Foydalanuvchiga ko'rsatiladigan qo'shimcha izoh. */
   note?: string;
+  /** Yozilmagan bo'lsa — sababi (masalan, daftar to'ldi). Bo'lsa, javob xato. */
+  error?: string;
 }
 
 export interface MiniAppHandlerOptions {
@@ -735,6 +737,10 @@ export function createMiniAppHandler(
         notebookId,
         startLine,
       });
+      if (result.error) {
+        sendJson(response, 400, { ok: false, error: result.error, message: `⚠️ ${result.error}` }, cors);
+        return;
+      }
       sendJson(
         response,
         200,

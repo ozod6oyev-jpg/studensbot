@@ -42,7 +42,7 @@
  *      MINI_APP_URL (Studio'ning HTTPS manzili — Mini App uchun),
  *      MINI_APP_ALLOW_ORIGINS (ixtiyoriy: Mini App uchun qo'shimcha domenlar).
  */
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import {
   HEALTH_PATH,
@@ -91,9 +91,12 @@ import {
   SHEET_CHOICES,
   cleanStyleName,
   cleanTitle,
+  createJsonWriter,
   createStore,
   createStyleStore,
   type Notebook,
+  type SideChange,
+  type SideStyle,
   type NotebookSheets,
   type NotebookStore,
   type StyleRecord,
@@ -551,24 +554,42 @@ async function loadSettings(): Promise<SettingsMap> {
   return {};
 }
 
-/** Sozlamalarni avval vaqtinchalik faylga yozib, keyin nomini almashtiradi (atomar yozish). */
-async function saveSettings(all: SettingsMap): Promise<void> {
-  try {
-    await mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${SETTINGS_FILE}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(all, null, 2), "utf8");
-    await rename(tmp, SETTINGS_FILE);
-  } catch (error) {
-    console.warn("settings.json saqlanmadi:", (error as Error).message);
-  }
-}
+/**
+ * Sozlamalarni faylga yozadi: yozuvlar navbat bilan bajariladi va atomar
+ * (vaqtinchalik fayl → nomini almashtirish), shu sababli bir vaqtda kelgan
+ * so'rovlar faylni buzmaydi.
+ */
+const saveSettings = createJsonWriter(DATA_DIR, SETTINGS_FILE, "settings.json", () => settingsCache);
 
 /** Chat sozlamalarini yangilaydi va keshni qaytaradi. */
 async function updateSettings(chatId: number, patch: ChatSettings): Promise<ChatSettings> {
   const key = String(chatId);
   settingsCache = { ...settingsCache, [key]: { ...settingsCache[key], ...patch } };
-  await saveSettings(settingsCache);
+  await saveSettings();
   return settingsCache[key];
+}
+
+/**
+ * Har bir chat uchun navbat: bitta chatning xabarlari (va Mini App amallari)
+ * ketma-ket bajariladi, turli chatlar esa bir-birini kutmaydi.
+ *
+ * Avval barcha update'lar bitta umumiy navbatda bajarilardi — bitta
+ * foydalanuvchining 96 varaqli PDF kitobi tayyorlanayotganda boshqa hamma
+ * foydalanuvchilar javob kutib qolardi. Bir chat ichidagi tartib esa muhim:
+ * aks holda ikki xabar bir betga bir vaqtda yozilib, biri ikkinchisini
+ * o'chirib yuborardi.
+ */
+const chatQueues = new Map<number, Promise<unknown>>();
+
+function inChatQueue<T>(chatId: number, task: () => Promise<T>): Promise<T> {
+  const previous = chatQueues.get(chatId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  const tail = run.catch(() => undefined);
+  chatQueues.set(chatId, tail);
+  void tail.then(() => {
+    if (chatQueues.get(chatId) === tail) chatQueues.delete(chatId);
+  });
+  return run;
 }
 
 function rawSettings(chatId: number): ChatSettings {
@@ -847,7 +868,9 @@ function unmark(label: string): string {
 function mainKeyboard(): TgMarkup {
   const rows: ButtonSpec[][] = [
     [L.text, L.settings],
-    // Yordam va chat ID — buyruqlar ro'yxati o'rniga tugma bo'lib turadi.
+    // Salomlashuv matni shu ikki bo'limni tilga oladi — ular asosiy menyuda
+    // ham bo'lishi kerak (avval faqat Sozlamalar ichida yashiringan edi).
+    [L.books, L.newBook],
     // Yordam — buyruqlar ro'yxati o'rniga bitta tugma. (Chat ID tugmasi
     // ataylab yo'q: oddiy foydalanuvchiga u kerak emas.)
     [L.help],
@@ -953,7 +976,9 @@ function fontKeyboard(chatId: number, page: number, pageFonts: FontId[]): TgMark
 async function booksKeyboard(chatId: number, list: Notebook[], store: NotebookStore): Promise<TgMarkup> {
   const rows: string[][] = [];
   const map: Record<string, string> = {};
-  for (const notebook of list.slice(0, 8)) {
+  // Hamma daftar ko'rinishi kerak: avval faqat birinchi 8 tasi chiqardi va
+  // qolganlarini ochishning iloji yo'q edi.
+  for (const notebook of list.slice(0, 60)) {
     const label = notebookButton(notebook, store);
     map[label] = notebook.id;
     rows.push([label]);
@@ -1471,7 +1496,14 @@ function sideStyle(chatId: number, sideIndex: number): NotebookStyle {
  * katak daftar birga bo'lishi mumkin).
  */
 function notebookStyle(chatId: number, notebook: Notebook, sideIndex: number): NotebookStyle {
-  return { ...sideStyle(chatId, sideIndex), paper: notebook.paper };
+  const base: NotebookStyle = { ...sideStyle(chatId, sideIndex), paper: notebook.paper };
+  // Bet qaysi uslubda yozilgan bo'lsa, shunday chiziladi: keyin sozlamalar
+  // o'zgarsa ham yozilgan bet o'zgarmaydi (eski betlarda uslub saqlanmagan —
+  // ular joriy sozlama bilan chiziladi).
+  const stored = notebook.sides[sideIndex]?.style;
+  if (!stored) return base;
+  const font = stored.font && fontEntry(stored.font) ? stored.font : base.font;
+  return { ...base, ...stored, font, personal: stored.personal, paper: notebook.paper, startSide: sideOf(sideIndex) };
 }
 
 /** Bitta tomonni chizib, foydalanuvchiga yuboradi. */
@@ -1594,10 +1626,10 @@ async function miniAppPosition(chatId: number, notebook: Notebook): Promise<Mini
   const usedSides = store.usedSides(notebook);
   const lastSide = usedSides - 1;
   const lastMeasure =
-    lastSide >= 0 ? await measureSide(chatId, lastSide, notebook.sides[lastSide].text) : undefined;
+    lastSide >= 0 ? await measureForWrite(chatId, notebook, lastSide) : undefined;
   const startNewSide = usedSides === 0 || !lastMeasure || lastMeasure.freeLines <= 0;
   const sideIndex = startNewSide ? usedSides : lastSide;
-  const style = styleFor(chatId);
+  const style = writeStyle(chatId, notebook, sideIndex);
   const linesPerPage = lastMeasure?.linesPerPage ?? linesPerPageFor(style.pageFormat, style.lineGap);
 
   // Joriy bet bo'sh (yangi bet boshlanmoqda) bo'lsa, Studio bo'sh varaqa
@@ -1608,7 +1640,7 @@ async function miniAppPosition(chatId: number, notebook: Notebook): Promise<Mini
       ? {
           index: lastSide,
           text: notebook.sides[lastSide]?.text ?? "",
-          style: sideStyle(chatId, lastSide),
+          style: notebookStyle(chatId, notebook, lastSide),
         }
       : null;
 
@@ -1617,7 +1649,7 @@ async function miniAppPosition(chatId: number, notebook: Notebook): Promise<Mini
       sideIndex,
       sideCount: usedSides,
       text: "",
-      style: sideStyle(chatId, sideIndex),
+      style: writeStyle(chatId, notebook, sideIndex),
       previous,
       linesPerPage,
       usedLines: 0,
@@ -1631,7 +1663,9 @@ async function miniAppPosition(chatId: number, notebook: Notebook): Promise<Mini
     sideIndex,
     sideCount: usedSides,
     text: notebook.sides[sideIndex]?.text ?? "",
-    style: sideStyle(chatId, sideIndex),
+    // Studio betni yozilgandan keyingi ko'rinishda chizadi: qo'shilgan yozuv
+    // bilan bet joriy uslubda qayta joylashtiriladi.
+    style: writeStyle(chatId, notebook, sideIndex),
     previous,
     linesPerPage,
     usedLines,
@@ -1705,20 +1739,32 @@ async function miniAppStyle(request: MiniAppStyleRequest): Promise<MiniAppStyleR
   const settings = rawSettings(chatId);
 
   if (request.action === "measure") {
+    if (store.list(chatId).length >= MAX_STYLES_PER_CHAT) {
+      return {
+        ok: false,
+        message: `Ko'pi bilan ${MAX_STYLES_PER_CHAT} ta uslub saqlanadi — yangisi uchun keraksizini o'chiring.`,
+      };
+    }
     const words = readSampleImage(request.wordsImage, "words");
     if (!words.ok) return { ok: false, message: words.message };
     // Raqamlar namunasi yaroqsiz bo'lsa — o'lchovga qo'shilmaydi (so'zlar yetarli).
     const digits = request.digitsImage ? readSampleImage(request.digitsImage, "digits") : null;
     const profile = mergeProfiles(words.profile, digits && digits.ok ? digits.profile : null);
 
-    const fonts = await fontsFor(styleFor(chatId));
-    if (Object.keys(fonts).length === 0) {
+    // Namuna butun kutubxona bilan solishtiriladi (chatdagi oqim bilan bir
+    // xil). Avval faqat joriy shrift va zaxira shrift yuklanardi — natijada
+    // 39 ta qo'lyozmadan faqat ikkitasi tekshirilib, «eng yaqin» shrift deyarli
+    // har doim noto'g'ri chiqardi.
+    const fontIds = FONT_LIBRARY.map((entry) => entry.id);
+    const fonts = await loadFonts([...fontIds, FALLBACK_FONT_ID]);
+    const candidateIds = fontIds.filter((id) => Boolean(fonts[id]));
+    if (candidateIds.length === 0) {
       return { ok: false, message: "Shrift fayllari topilmadi — bot egasiga xabar bering." };
     }
 
     let calibration: CalibrationResult;
     try {
-      calibration = await calibrateStyle({ profile, fonts });
+      calibration = await calibrateStyle({ profile, fonts, candidateIds });
     } catch {
       return { ok: false, message: "Namunani o'lchab bo'lmadi — yozuv aniqroq ko'rinishi kerak." };
     }
@@ -1809,7 +1855,6 @@ async function miniAppState(request: MiniAppStateRequest): Promise<MiniAppState>
   }
 
   const side = await miniAppPosition(chatId, notebook);
-  const renderSide = Math.max(0, Math.min(side.sideIndex, store.usedSides(notebook) - 1));
 
   // Kitob ko'rinishi (`spreadIndex` so'ralganda): daftar ochilgan holda ikki
   // qarama-qarshi bet ko'rsatiladi. Betning o'z uslubi ham qaytariladi — chegara
@@ -1846,7 +1891,9 @@ async function miniAppState(request: MiniAppStateRequest): Promise<MiniAppState>
     ...(spread ? { spread } : {}),
     styles,
     styleId,
-    style: notebookStyle(chatId, notebook, renderSide),
+    // Joriy (yoziladigan) uslub: Studio sozlamalari shundan boshlanadi va joriy
+    // bet ham shu uslubda chiziladi — yozilgandan keyin u aynan shunday bo'ladi.
+    style: writeStyle(chatId, notebook, side.sideIndex),
   };
 }
 
@@ -1862,6 +1909,10 @@ async function miniAppState(request: MiniAppStateRequest): Promise<MiniAppState>
 async function sendMiniAppText(request: MiniAppRequest): Promise<MiniAppResult> {
   const chatId = request.chatId;
   const style = sanitizeStudioStyle(request.style);
+  // Studio'da shaxsiy uslubdan boshqa shrift tanlangan bo'lsa — foydalanuvchi
+  // shu shriftni xohlayapti: shaxsiy uslub yoniq qolsa, tanlov e'tiborsiz qolardi.
+  const personal = styleStore?.get(chatId, rawSettings(chatId).styleId ?? "");
+  if (personal && style.font && style.font !== personal.baseFont) style.styleId = undefined;
   if (Object.keys(style).length > 0) await updateSettings(chatId, style);
 
   const store = await books();
@@ -1890,14 +1941,20 @@ async function sendMiniAppText(request: MiniAppRequest): Promise<MiniAppResult> 
       });
     }
 
-    const before = store.usedSides(notebook);
-    await writeToNotebook(chatId, request.text);
-    const after = store.usedSides(store.get(notebook.id) as Notebook);
+    const outcome = await writeToNotebook(chatId, request.text);
+    if (!outcome.ok) {
+      // Mini App «yozildi» deb yolg'on xabar ko'rsatmasin: sababini qaytaramiz.
+      return { mode: "notebook", pages: 0, notebook: notebook.title, error: outcome.reason ?? "Daftarga yozilmadi." };
+    }
+    const start = outcome.start ?? startAt;
     return {
       mode: "notebook",
-      pages: Math.max(0, after - before),
+      pages: outcome.sides.length,
       notebook: notebook.title,
-      ...(startAt ? { side: startAt.sideIndex, line: startAt.line } : {}),
+      ...(start ? { side: start.sideIndex, line: start.line } : {}),
+      ...(outcome.leftover.length > 0
+        ? { note: `Matnning ${outcome.leftover.length} belgisi sig'madi — chatdagi xabarga qarang.` }
+        : {}),
     };
   }
 
@@ -2056,23 +2113,33 @@ async function miniAppNotebook(request: MiniAppNotebookRequest): Promise<MiniApp
     const usedSides = store.usedSides(notebook);
     if (from.side >= usedSides) return { ok: false, message: "Tanlangan betda yozuv yo'q." };
 
-    const changes: { index: number; text: string }[] = [];
+    // Nuqtalar betdagi haqiqiy qator va so'zga to'g'ri kelishi shart: avval
+    // mavjud bo'lmagan qator 0-qator deb olinib, boshqa so'zlar o'chib ketardi.
+    const locate = async (point: MiniAppPoint): Promise<{ measure: SideTextMeasure; word: number } | null> => {
+      if (point.side >= usedSides) return null;
+      const measure = await measureStored(chatId, notebook, point.side);
+      const line = measure.lines[point.line - 1];
+      if (!line || point.word > line.words.length) return null;
+      return { measure, word: line.wordStart + point.word - 1 };
+    };
+    const start = await locate(from);
+    const finish = await locate(to);
+    if (!start || !finish) {
+      return { ok: false, message: "Tanlangan qator yoki so'z betda yo'q — betni yangilab, qaytadan tanlang." };
+    }
+
+    const changes: SideChange[] = [];
     let removed = 0;
-    for (let side = from.side; side <= Math.min(to.side, usedSides - 1); side += 1) {
+    for (let side = from.side; side <= to.side; side += 1) {
       const text = notebook.sides[side]?.text ?? "";
       if (text.trim().length === 0) continue;
-      const measure = await measureSide(chatId, side, text);
+      const measure = side === from.side ? start.measure : side === to.side ? finish.measure : await measureStored(chatId, notebook, side);
       if (measure.words.length === 0) continue;
-      const rawFrom =
-        side === from.side ? (measure.lines[from.line - 1]?.wordStart ?? 0) + from.word - 1 : 0;
-      const rawTo =
-        side === to.side
-          ? (measure.lines[to.line - 1]?.wordStart ?? 0) + to.word - 1
-          : measure.words.length - 1;
-      const clampedFrom = Math.max(0, Math.min(rawFrom, measure.words.length - 1));
-      const clampedTo = Math.max(clampedFrom, Math.min(rawTo, measure.words.length - 1));
-      changes.push({ index: side, text: deleteWordRange(text, clampedFrom, clampedTo).text });
-      removed += clampedTo - clampedFrom + 1;
+      const first = side === from.side ? start.word : 0;
+      const last = side === to.side ? finish.word : measure.words.length - 1;
+      if (last < first) continue;
+      changes.push({ index: side, text: deleteWordRange(text, first, last).text });
+      removed += last - first + 1;
     }
 
     if (changes.length === 0 || removed === 0) {
@@ -2141,29 +2208,57 @@ async function miniAppNotebook(request: MiniAppNotebookRequest): Promise<MiniApp
   };
 }
 
-/**
- * Joriy tomonga matn yozadi (tomon kerak bo'lsa ochiladi).
- *
- * Yozuv `applySides` orqali yoziladi: shunda oldingi matn tarixga tushadi va
- * foydalanuvchi ↩️ tugmasi bilan yozuvni butunlay orqaga qaytarishi mumkin.
- */
-async function writeToSide(notebookId: string, sideIndex: number, text: string): Promise<number | null> {
-  const store = await books();
-  let index = sideIndex;
-  if (index < 0) {
-    const created = await store.addSide(notebookId);
-    if (!created) return null;
-    index = store.usedSides(store.get(notebookId) as Notebook) - 1;
-  }
-  const ok = await store.applySides(notebookId, [{ index, text }], "yozuv");
-  return ok ? index : null;
+/** Daftarga yozish natijasi (Mini App ham shu bo'yicha javob beradi). */
+interface WriteOutcome {
+  /** Daftarga biror narsa yozildimi. */
+  ok: boolean;
+  /** Yozilgan (o'zgargan) betlar indekslari. */
+  sides: number[];
+  /** Sig'may qolgan matn (bo'lmasa — bo'sh qator). */
+  leftover: string;
+  /** Yozuv boshlangan joy (tanlangan qatordan yozilganda). */
+  start?: { sideIndex: number; line: number };
+  /** Yozilmagan bo'lsa — sababi (foydalanuvchiga ko'rsatiladi). */
+  reason?: string;
 }
 
 /**
- * Foydalanuvchi matnini daftarga yozadi: joriy tomonga sig'gani yoziladi,
- * qolgani keyingi tomonga o'tadi (varaq to'lgani sari chegara tomoni almashadi).
+ * Bet uchun saqlanadigan uslub nusxasi: shrift, o'lcham, siyoh va h.k.
+ * (qog'oz daftarniki, varaq tomoni bet indeksidan, urug' chatdan olinadi).
  */
-async function writeToNotebook(chatId: number, rawText: string): Promise<void> {
+function sideSnapshot(style: NotebookStyle): SideStyle {
+  return {
+    ink: style.ink,
+    font: style.font,
+    fontSize: style.fontSize,
+    lineGap: style.lineGap,
+    marginLeft: style.marginLeft,
+    marginLine: style.marginLine,
+    wobble: style.wobble,
+    mathMode: style.mathMode,
+    pageFormat: style.pageFormat,
+    ...(style.personal ? { personal: style.personal } : {}),
+  };
+}
+
+/**
+ * Daftarga **hozir yoziladigan** uslub: chatning joriy sozlamalari, daftarning
+ * qog'ozi va betning tomoni. Yangi yozuv (va betga qo'shimcha) shu uslubda
+ * joylashtiriladi, bet esa shu uslubni o'zida saqlab qoladi.
+ */
+function writeStyle(chatId: number, notebook: Notebook, sideIndex: number): NotebookStyle {
+  return { ...styleFor(chatId), paper: notebook.paper, startSide: sideOf(sideIndex) };
+}
+
+/**
+ * Foydalanuvchi matnini daftarga yozadi: oxirgi betga sig'gani yoziladi,
+ * qolgani keyingi betlarga o'tadi (varaq to'lgani sari chegara tomoni almashadi).
+ *
+ * Avval hamma betlar xotirada hisoblanadi, keyin **bitta** amal bilan
+ * saqlanadi: shunda bir xabar bir necha betga tushsa ham ↩️ uni butunlay
+ * orqaga qaytaradi va xato bo'lsa daftar yarim yozilgan holda qolmaydi.
+ */
+async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOutcome> {
   const store = await books();
   const activeId = rawSettings(chatId).notebookId;
   const notebook = activeId ? store.get(activeId) : undefined;
@@ -2171,187 +2266,196 @@ async function writeToNotebook(chatId: number, rawText: string): Promise<void> {
   if (!notebook || notebook.chatId !== chatId) {
     await updateSettings(chatId, { notebookId: undefined });
     await offerNotebooks(chatId);
-    return;
+    return { ok: false, sides: [], leftover: rawText, reason: "Daftar tanlanmagan — avval daftarni tanlang." };
   }
 
   const body = rawText.trim().slice(0, MAX_CHARS);
   if (body.length === 0) {
     await sendMessage(chatId, "Iltimos, matn yuboring — men uni daftarga yozib beraman. 📝", mainKeyboard());
-    return;
+    return { ok: false, sides: [], leftover: "", reason: "Matn bo'sh." };
   }
+  const cutNote = rawText.trim().length > MAX_CHARS ? rawText.trim().slice(MAX_CHARS) : "";
 
   // Yozish joyi tanlangan bo'lsa (✍️ Shu daftarga yozish → joy tanlash), matn
   // aynan shu betning shu qatoridan boshlab yoziladi.
   const flow = rawSettings(chatId).writeFlow;
   if (flow?.stage === "ready" && flow.notebookId === notebook.id) {
-    await writeAtFlow(chatId, notebook, body, flow);
-    return;
+    return writeAtFlow(chatId, notebook, body, flow);
   }
   // Joy tanlash hali tugallanmagan bo'lsa ham matn yuborilishi mumkin: bunday
   // holda odatdagi tartibda (oxirgi betdan davom etib) yozamiz va eskirgan
   // oqim holatini tozalaymiz.
-  if (flow) await updateSettings(chatId, { writeFlow: undefined });
+  if (flow) await updateSettings(chatId, { writeFlow: undefined, lineButtons: undefined });
 
-  if (store.usedSides(notebook) >= store.capacity(notebook)) {
-    await sendMessage(
-      chatId,
-      `📕 «${notebook.title}» daftari to'ldi (${notebook.sheets} varaq).\n\n➕ Yangi daftar yaratib, yozishni davom ettirasiz.`,
-      newBookKeyboard(),
-    );
-    await updateSettings(chatId, { menu: "newbook" });
-    return;
-  }
-
+  // «To'ldi» degan xulosa faqat matn haqiqatan sig'masa chiqariladi: oxirgi
+  // betda bo'sh qatorlar qolgan bo'lsa, unga hali yozish mumkin.
+  const capacity = store.capacity(notebook);
+  const fonts = await fontsFor(writeStyle(chatId, notebook, 0));
+  const texts = notebook.sides.map((side) => side.text);
+  const changes = new Map<number, string>();
   let remaining = body;
-  let written = 0;
-  const changed: number[] = [];
-  const fonts = await fontsFor(notebookStyle(chatId, notebook, 0));
+  let index = Math.max(0, texts.length - 1);
 
-  while (remaining.length > 0 && written < MAX_SIDES_PER_MESSAGE) {
-    const usedSides = store.usedSides(notebook);
-    const sideIndex = usedSides - 1;
-    const base = sideIndex >= 0 ? notebook.sides[sideIndex].text : "";
-    const candidate = base.length > 0 ? `${base}\n${remaining}` : remaining;
-    const fit = await fitToSingleSide(candidate, {
-      style: notebookStyle(chatId, notebook, Math.max(0, sideIndex)),
-      fonts,
-    });
+  while (remaining.length > 0 && index < capacity && changes.size < MAX_SIDES_PER_MESSAGE) {
+    const base = texts[index] ?? "";
+    const candidate = base.trim().length > 0 ? `${base}\n${remaining}` : remaining;
+    const fit = await fitToSingleSide(candidate, { style: writeStyle(chatId, notebook, index), fonts });
 
     if (fit.fitsEntirely) {
-      const at = await writeToSide(notebook.id, sideIndex, candidate);
-      if (at === null) break;
-      changed.push(at);
-      written += 1;
+      changes.set(index, candidate);
+      texts[index] = candidate;
       remaining = "";
       break;
     }
-
-    // Shu tomonga biror narsa sig'di — uni yozib, qolganini keyingisiga beramiz.
-    if (fit.head.length > base.length || (sideIndex < 0 && fit.head.length > 0)) {
-      const at = await writeToSide(notebook.id, sideIndex, fit.head);
-      if (at === null) break;
-      changed.push(at);
-      written += 1;
+    // Shu betga yangi narsa sig'di — uni yozib, qolganini keyingi betga beramiz.
+    // (Bet to'la bo'lsa yoki eski yozuv joriy uslubga sig'masa, bet o'zgarmaydi.)
+    if (fit.head.length > (base.trim().length > 0 ? base.length : 0)) {
+      changes.set(index, fit.head);
+      texts[index] = fit.head;
       remaining = fit.tail.trim();
-      continue;
+    } else if (base.trim().length === 0) {
+      // Bo'sh betga bitta belgi ham sig'madi — davom etishning ma'nosi yo'q.
+      break;
     }
-
-    // Bu tomonda joy yo'q (yoki birorta so'z ham sig'madi) — yangi tomon ochamiz.
-    if (store.usedSides(notebook) >= store.capacity(notebook)) break;
-    const created = await store.addSide(notebook.id);
-    if (!created) break;
-
-    // Hech narsa sig'masa ham yozib qo'yamiz (aks holda tsikl takrorlanardi).
-    const retry = await fitToSingleSide(remaining, {
-      style: notebookStyle(chatId, notebook, store.usedSides(notebook) - 1),
-      fonts,
-    });
-    const at = await writeToSide(notebook.id, store.usedSides(notebook) - 1, retry.head.length > 0 ? retry.head : remaining);
-    if (at === null) break;
-    changed.push(at);
-    written += 1;
-    remaining = retry.head.length > 0 ? retry.tail.trim() : "";
-    if (retry.head.length === 0) break;
+    index += 1;
   }
 
-  // Bir tomon bir necha marta yangilangan bo'lishi mumkin — har biri bir marta
-  // yuboriladi (yakuniy matn bilan).
-  for (const sideIndex of Array.from(new Set(changed))) {
-    await sendSide(chatId, store.get(notebook.id) as Notebook, sideIndex);
-  }
-
-  if (remaining.length > 0) {
+  if (changes.size === 0) {
+    const full = index >= capacity;
     await sendMessage(
       chatId,
-      "Matn juda uzun edi — bir qismi yozildi. Qolganini keyingi xabar qilib yuboring. 📝",
+      full
+        ? `📕 «${notebook.title}» daftari to'ldi — matn sig'madi. ➕ Yangi daftar yaratib, davom ettiring.`
+        : "Matnni joylashtirib bo'lmadi. Boshqa shrift yoki kichikroq o'lcham tanlab ko'ring.",
+      full ? newBookKeyboard() : mainKeyboard(),
+    );
+    if (full) await updateSettings(chatId, { menu: "newbook" });
+    return { ok: false, sides: [], leftover: body, reason: full ? "Daftar to'ldi." : "Matn joylashmadi." };
+  }
+
+  const list: SideChange[] = Array.from(changes.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([at, text]) => ({ index: at, text, style: sideSnapshot(writeStyle(chatId, notebook, at)) }));
+  if (!(await store.applySides(notebook.id, list, "yozuv"))) {
+    await sendMessage(chatId, "Daftarga yozib bo'lmadi. Keyinroq urinib ko'ring. 🙏", mainKeyboard());
+    return { ok: false, sides: [], leftover: body, reason: "Daftarga yozib bo'lmadi." };
+  }
+
+  const updated = store.get(notebook.id) as Notebook;
+  for (const change of list) await sendSide(chatId, updated, change.index);
+
+  const leftover = `${remaining}${cutNote ? ` ${cutNote}` : ""}`.trim();
+  if (leftover.length > 0) {
+    const full = store.usedSides(updated) >= capacity;
+    await sendMessage(
+      chatId,
+      full
+        ? `📕 Daftar to'ldi — matnning oxirgi qismi sig'madi (${leftover.length} belgi). ➕ Yangi daftar yaratib, qolganini yuboring.`
+        : `Matn juda uzun edi — bir qismi yozildi, ${leftover.length} belgi qoldi. Qolganini keyingi xabar qilib yuboring. 📝`,
       mainKeyboard(),
     );
   }
-
-  if (changed.length === 0) {
-    await sendMessage(chatId, "Matnni joylashtirib bo'lmadi. Boshqa shrift yoki qog'oz turini sinab ko'ring.", mainKeyboard());
-  }
+  return { ok: true, sides: list.map((change) => change.index), leftover };
 }
 
 /**
  * Tanlangan betning tanlangan qatoridan yozadi va betdagi bo'sh joyni qayta
  * sanab, foydalanuvchiga qayergacha to'lganini aytadi.
  *
- * Matn bitta betga sig'masa, qolgani keyingi betlardan davom etadi (yozish
- * tugagach ↩️ tugmasi bilan hammasini orqaga qaytarish mumkin).
+ * Matn bitta betga sig'masa, qolgani faqat **bo'sh** keyingi betlarga o'tadi:
+ * keyingi betda yozuv bo'lsa, matn uning oxiriga qo'shilib, o'qish tartibi
+ * buzilardi — bunday holda qolgan qism yozilmaydi va bu ochiq aytiladi.
  */
-async function writeAtFlow(chatId: number, notebook: Notebook, text: string, flow: WriteFlow): Promise<void> {
+async function writeAtFlow(chatId: number, notebook: Notebook, text: string, flow: WriteFlow): Promise<WriteOutcome> {
   const store = await books();
-  const fonts = await fontsFor(styleFor(chatId));
   const capacity = store.capacity(notebook);
   const used = store.usedSides(notebook);
   const sideIndex = Math.max(0, Math.min(flow.sideIndex, used));
   const line = Math.max(1, flow.line ?? 1);
+  const style = writeStyle(chatId, notebook, sideIndex);
+  const fonts = await fontsFor(style);
 
   // Betning oxirgi yozuvidan keyin `line`-qatorgacha bo'sh joy qoldirib yozamiz.
   const base = notebook.sides[sideIndex]?.text ?? "";
   // Mavjud matn chizilgan varaqada nechta qatorni egallagan (o'ralgan
   // paragraflar ham alohida qator bo'lib sanaladi) — yangi yozuv shundan
   // boshlab sanaladi, aks holda so'ralgan sondan ko'p qator tashlanadi.
-  const baseLines = base.trim().length > 0 ? (await measureSide(chatId, sideIndex, base)).lines.length : 0;
-  const candidate = appendChunk(base, text, line, baseLines);
-  const style = notebookStyle(chatId, notebook, Math.min(sideIndex, Math.max(0, used - 1)));
-  const fit = await fitToSingleSide(candidate, { style, fonts });
-  const head = fit.fitsEntirely ? candidate : fit.head;
-  let rest = fit.fitsEntirely ? "" : fit.tail.trim();
+  const baseMeasure = base.trim().length > 0 ? await measureText(style, base) : null;
+  const baseLines = baseMeasure?.lines.length ?? 0;
+  const linesPerPage = baseMeasure?.linesPerPage ?? linesPerPageFor(style.pageFormat, style.lineGap);
 
-  const changes: { index: number; text: string }[] = [{ index: sideIndex, text: head }];
-  const touched: number[] = [sideIndex];
-  let index = sideIndex;
-
-  // Qolgan matnni keyingi betlarga joylashtiramiz (mavjud betlar ustidan
-  // yozilmaydi — faqat bo'sh joydan keyin qo'shiladi).
-  while (rest.length > 0 && index + 1 <= used && index + 1 < capacity) {
-    index += 1;
-    const previous = index < used ? notebook.sides[index].text : "";
-    const attempt = previous.length > 0 ? `${previous}\n${rest}` : rest;
-    const nextFit = await fitToSingleSide(attempt, { style: sideStyle(chatId, index), fonts });
-    const nextHead = nextFit.fitsEntirely ? attempt : nextFit.head;
-    if (nextHead.trim().length === 0) break;
-    changes.push({ index, text: nextHead });
-    touched.push(index);
-    rest = nextFit.fitsEntirely ? "" : nextFit.tail.trim();
-  }
-
-  await store.applySides(notebook.id, changes, "yozuv");
-  await updateSettings(chatId, { notebookId: notebook.id, writeFlow: undefined });
-  const updated = store.get(notebook.id) as Notebook;
-
-  if (head.trim().length === 0) {
+  const failed = async (reason: string): Promise<WriteOutcome> => {
+    await updateSettings(chatId, { writeFlow: { ...flow, stage: "position" } });
     await sendMessage(
       chatId,
       [
-        "⚠️ Matn bu betga sig'madi.",
+        `⚠️ ${reason}`,
         "",
-        "🔢 Qatorni tanlash bilan boshqa qatorni yoki ➕ Yangi betdan bilan yangi betni tanlab ko'ring.",
+        `${L.writePickLine} bilan boshqa qatorni yoki ${L.writeNewSide} bilan yangi betni tanlab ko'ring.`,
       ].join("\n"),
-      cardKeyboard(),
+      writeKeyboard(chatId),
     );
-    return;
+    return { ok: false, sides: [], leftover: text, reason };
+  };
+
+  if (line > linesPerPage) {
+    return failed(`Betda ${linesPerPage} ta qator bor — ${line}-qatordan yozib bo'lmaydi.`);
+  }
+  const candidate = appendChunk(base, text, line, baseLines);
+  const fit = await fitToSingleSide(candidate, { style, fonts });
+  const head = fit.fitsEntirely ? candidate : fit.head;
+  if (head.trim().length === 0 || head.length <= base.length) {
+    return failed("Matn bu betga sig'madi.");
+  }
+  let rest = fit.fitsEntirely ? "" : fit.tail.trim();
+
+  const changes: SideChange[] = [{ index: sideIndex, text: head, style: sideSnapshot(style) }];
+  let index = sideIndex;
+  let blocked = false;
+
+  while (rest.length > 0 && index + 1 < capacity) {
+    index += 1;
+    if (index < used && notebook.sides[index].text.trim().length > 0) {
+      blocked = true;
+      break;
+    }
+    const nextStyle = writeStyle(chatId, notebook, index);
+    const nextFit = await fitToSingleSide(rest, { style: nextStyle, fonts });
+    const nextHead = nextFit.fitsEntirely ? rest : nextFit.head;
+    if (nextHead.trim().length === 0) break;
+    changes.push({ index, text: nextHead, style: sideSnapshot(nextStyle) });
+    rest = nextFit.fitsEntirely ? "" : nextFit.tail.trim();
   }
 
-  for (const at of touched) await sendSide(chatId, updated, at);
+  if (!(await store.applySides(notebook.id, changes, "yozuv"))) {
+    return failed("Daftarga yozib bo'lmadi — keyinroq urinib ko'ring.");
+  }
+  await updateSettings(chatId, { notebookId: notebook.id, writeFlow: undefined, lineButtons: undefined });
+  const updated = store.get(notebook.id) as Notebook;
 
-  const measure = await measureSide(chatId, sideIndex, updated.sides[sideIndex]?.text ?? "");
+  for (const change of changes) await sendSide(chatId, updated, change.index);
+
+  const measure = await measureText(style, updated.sides[sideIndex]?.text ?? "");
+  const touched = changes.map((change) => change.index + 1);
   await sendMessage(
     chatId,
     [
       `✅ «${updated.title}» daftariga yozildi.`,
       `📄 ${sideIndex + 1}-betning ${line}-qatoridan boshlandi — hozir ${measure.lines.length} qator band, tepadan sanaganda ${measure.freeLines} qator bo'sh.`,
-      rest.length > 0 ? "⚠️ Matn juda uzun edi — bir qismi keyingi betga o'tdi, qolganini yana yuboring." : "",
-      touched.length > 1 ? `🖼 Yozilgan betlar: ${touched.map((at) => at + 1).join(", ")}` : "",
+      touched.length > 1 ? `🖼 Yozilgan betlar: ${touched.join(", ")}` : "",
+      rest.length > 0
+        ? blocked
+          ? `⚠️ Matnning ${rest.length} belgisi sig'madi: keyingi betda yozuv bor, uning ustiga yozilmadi. Qolganini boshqa joyga yuboring.`
+          : `⚠️ Matnning ${rest.length} belgisi sig'madi (daftar oxiriga yetdi). Qolganini yangi daftarga yuboring.`
+        : "",
       "",
-      `Yozuv yoqmasa ${L.editUndo} bilan orqaga qaytaring yoki 🛠 Tahrirlash → ${L.editDelete} bilan o'chiring.`,
+      `Yozuv yoqmasa ${L.writeUndo} bilan orqaga qaytaring yoki 🛠 Tahrirlash → ${L.editDelete} bilan o'chiring.`,
     ]
       .filter((row) => row.length > 0)
       .join("\n"),
     reply([[L.writeUndo], [L.cardEdit], [L.backBooks]]),
   );
+  return { ok: true, sides: changes.map((change) => change.index), leftover: rest, start: { sideIndex, line } };
 }
 
 /** «✍️ Matn kiritish»: daftar ro'yxatini ko'rsatadi (yoki yaratishni taklif qiladi). */
@@ -2493,9 +2597,11 @@ async function sendNotebookBook(chatId: number, notebook: Notebook): Promise<voi
     return;
   }
 
-  // Kitob ham daftarning o'z qog'ozida chiziladi (yaratishda tanlangan tur).
+  // Kitob ham daftarning o'z qog'ozida, har bir bet esa o'zi yozilgan uslubda
+  // chiziladi (keyin shrift yoki o'lcham o'zgargan bo'lsa ham).
   const style: NotebookStyle = { ...styleFor(chatId), paper: notebook.paper };
-  const fonts = await fontsFor(style);
+  const sideStyles = filled.map((entry) => notebookStyle(chatId, notebook, entry.index));
+  const fonts = await loadFonts([style.font, ...sideStyles.map((item) => item.font), FALLBACK_FONT_ID]);
   if (Object.keys(fonts).length === 0) {
     await sendMessage(chatId, "Kechirasiz, shrift fayllari topilmadi — botni qayta ishga tushirish kerak. 🙏");
     return;
@@ -2509,7 +2615,7 @@ async function sendNotebookBook(chatId: number, notebook: Notebook): Promise<voi
 
   const result = await renderNotebookPdf({
     title: notebook.title,
-    sides: filled.map((entry) => ({ text: entry.text, side: sideOf(entry.index) })),
+    sides: filled.map((entry, index) => ({ text: entry.text, side: sideOf(entry.index), style: sideStyles[index] })),
     style,
     fonts,
     volumeBytes: PDF_VOLUME_BYTES,
@@ -2557,9 +2663,8 @@ async function sendNotebookBook(chatId: number, notebook: Notebook): Promise<voi
 /* Yozish joyi: qaysi betning qaysi qatoridan yozamiz                 */
 /* ------------------------------------------------------------------ */
 
-/** Bet matnini joriy uslub bilan o'lchaydi (qatorlar, bo'sh joy). */
-async function measureSide(chatId: number, sideIndex: number, text: string): Promise<SideTextMeasure> {
-  const style = sideStyle(chatId, sideIndex);
+/** Matnni berilgan uslubda o'lchaydi: chizilgan varaqadagi qatorlar va bo'sh joy. */
+async function measureText(style: NotebookStyle, text: string): Promise<SideTextMeasure> {
   const linesPerPage = linesPerPageFor(style.pageFormat, style.lineGap);
   const fonts = await fontsFor(style);
   const primaryId = fonts[style.font] ? style.font : FALLBACK_FONT_ID;
@@ -2579,6 +2684,23 @@ async function measureSide(chatId: number, sideIndex: number, text: string): Pro
     secondary,
     sizeScale: fontEntry(primaryId)?.sizeScale ?? 1,
   });
+}
+
+/**
+ * Betni **yozilgan uslubida** o'lchaydi — o'chirishda qator/so'z raqamlari
+ * foydalanuvchi rasmda ko'rgan qatorlar bilan bir xil bo'lishi kerak.
+ */
+function measureStored(chatId: number, notebook: Notebook, sideIndex: number): Promise<SideTextMeasure> {
+  return measureText(notebookStyle(chatId, notebook, sideIndex), notebook.sides[sideIndex]?.text ?? "");
+}
+
+/**
+ * Betni **hozir yoziladigan uslubda** o'lchaydi — yangi yozuv joyi (qaysi
+ * qatordan) shu uslub bo'yicha hisoblanadi, chunki qo'shilgan yozuv bilan
+ * bet shu uslubda qayta joylashtiriladi.
+ */
+function measureForWrite(chatId: number, notebook: Notebook, sideIndex: number): Promise<SideTextMeasure> {
+  return measureText(writeStyle(chatId, notebook, sideIndex), notebook.sides[sideIndex]?.text ?? "");
 }
 
 /** Betdagi joyni odam o'qiydigan ko'rinishda yozadi. */
@@ -2618,7 +2740,7 @@ function writeKeyboard(chatId: number): TgMarkup {
 async function openWriteSession(chatId: number, notebook: Notebook, store: NotebookStore): Promise<void> {
   const usedSides = store.usedSides(notebook);
   const lastSide = usedSides - 1;
-  const lastMeasure = lastSide >= 0 ? await measureSide(chatId, lastSide, notebook.sides[lastSide].text) : undefined;
+  const lastMeasure = lastSide >= 0 ? await measureForWrite(chatId, notebook, lastSide) : undefined;
   const startNewSide = usedSides === 0 || !lastMeasure || lastMeasure.freeLines <= 0;
   const sideIndex = startNewSide ? usedSides : lastSide;
   const line = startNewSide ? 1 : (lastMeasure as SideTextMeasure).lines.length + 1;
@@ -2695,7 +2817,7 @@ async function askWriteLine(chatId: number): Promise<void> {
     return;
   }
 
-  const measure = await measureSide(chatId, flow.sideIndex, notebook.sides[flow.sideIndex]?.text ?? "");
+  const measure = await measureForWrite(chatId, notebook, flow.sideIndex);
   const firstFree = Math.min(measure.linesPerPage, measure.lines.length + 1);
   await updateSettings(chatId, {
     lineButtons: lineButtonsFor(firstFree, measure.linesPerPage),
@@ -2737,7 +2859,7 @@ async function sendSideSlides(chatId: number, notebook: Notebook, intro: string)
   const rows: string[][] = [];
   const map: Record<string, number> = {};
   for (const entry of filled.slice(0, 8)) {
-    const measure = await measureSide(chatId, entry.index, entry.side.text);
+    const measure = await measureStored(chatId, notebook, entry.index);
     const label = `📄 ${entry.index + 1}-bet • ${measure.lines.length} qator`;
     map[label] = entry.index;
     rows.push([label]);
@@ -2808,7 +2930,7 @@ async function askDeleteLine(chatId: number, side: number, from = 1): Promise<vo
   const flow = rawSettings(chatId).deleteFlow;
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow || !notebook) return;
-  const measure = await measureSide(chatId, side, notebook.sides[side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, side);
   const labels = lineButtonsFor(Math.max(1, from), measure.lines.length);
   await updateSettings(chatId, { numberButtons: labels });
   await sendMessage(
@@ -2833,7 +2955,7 @@ async function askDeleteWord(chatId: number, side: number, line: number, fromWor
   const flow = rawSettings(chatId).deleteFlow;
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow || !notebook) return;
-  const measure = await measureSide(chatId, side, notebook.sides[side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, side);
   const target = measure.lines[line - 1];
   const labels = (target?.words ?? [])
     .map((_, index) => index + 1)
@@ -2864,7 +2986,7 @@ async function askDeleteConfirm(chatId: number): Promise<void> {
   const preview: string[] = [];
   let count = 0;
   for (let side = flow.start.side; side <= flow.end.side; side += 1) {
-    const measure = await measureSide(chatId, side, notebook.sides[side]?.text ?? "");
+    const measure = await measureStored(chatId, notebook, side);
     const from = side === flow.start.side ? (measure.lines[flow.start.line - 1]?.wordStart ?? 0) + flow.start.word - 1 : 0;
     const to = side === flow.end.side
       ? (measure.lines[flow.end.line - 1]?.wordStart ?? 0) + flow.end.word - 1
@@ -2911,7 +3033,7 @@ async function performDelete(chatId: number): Promise<void> {
   for (let side = flow.start.side; side <= flow.end.side; side += 1) {
     const text = notebook.sides[side]?.text ?? "";
     if (text.trim().length === 0) continue;
-    const measure = await measureSide(chatId, side, text);
+    const measure = await measureStored(chatId, notebook, side);
     const from = side === flow.start.side ? (measure.lines[flow.start.line - 1]?.wordStart ?? 0) + flow.start.word - 1 : 0;
     const to =
       side === flow.end.side
@@ -3015,7 +3137,7 @@ async function pickDeleteSide(chatId: number, side: number): Promise<void> {
     return;
   }
 
-  const measure = await measureSide(chatId, side, notebook.sides[side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, side);
   if (measure.lines.length === 0) {
     await sendMessage(chatId, `${side + 1}-betda yozuv yo'q — boshqa betni tanlang.`, deleteKeyboard(chatId));
     return;
@@ -3056,9 +3178,11 @@ async function pickDeleteStartLine(chatId: number, line: number): Promise<void> 
   const flow = rawSettings(chatId).deleteFlow;
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow?.start || !notebook) return;
-  const measure = await measureSide(chatId, flow.start.side, notebook.sides[flow.start.side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, flow.start.side);
   if (!measure.lines[line - 1]) {
-    await askDeleteLine(chatId, flow.start.side, line);
+    // Mavjud bo'lmagan qator yozildi — tugmalarni boshidan ko'rsatamiz
+    // (avval shu raqamdan boshlanib, ro'yxat bo'sh chiqardi).
+    await askDeleteLine(chatId, flow.start.side, 1);
     return;
   }
   await updateSettings(chatId, {
@@ -3073,7 +3197,7 @@ async function pickDeleteStartWord(chatId: number, word: number): Promise<void> 
   const flow = rawSettings(chatId).deleteFlow;
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow?.start || !notebook) return;
-  const measure = await measureSide(chatId, flow.start.side, notebook.sides[flow.start.side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, flow.start.side);
   const line = measure.lines[flow.start.line - 1];
   if (!line || !line.words[word - 1]) {
     await askDeleteWord(chatId, flow.start.side, flow.start.line, 1);
@@ -3102,7 +3226,7 @@ async function pickDeleteEndLine(chatId: number, line: number): Promise<void> {
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow?.end || !notebook || !flow.start) return;
   const side = flow.end.side;
-  const measure = await measureSide(chatId, side, notebook.sides[side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, side);
   if (!measure.lines[line - 1] || (side === flow.start.side && line < flow.start.line)) {
     await askDeleteLine(chatId, side, side === flow.start.side ? flow.start.line : 1);
     return;
@@ -3120,7 +3244,7 @@ async function pickDeleteEndWord(chatId: number, word: number): Promise<void> {
   const flow = rawSettings(chatId).deleteFlow;
   const notebook = flow ? store.get(flow.notebookId) : undefined;
   if (!flow?.end || !flow.start || !notebook) return;
-  const measure = await measureSide(chatId, flow.end.side, notebook.sides[flow.end.side]?.text ?? "");
+  const measure = await measureStored(chatId, notebook, flow.end.side);
   const line = measure.lines[flow.end.line - 1];
   if (!line || !line.words[word - 1]) {
     await askDeleteWord(chatId, flow.end.side, flow.end.line, flow.end.word);
@@ -3208,7 +3332,7 @@ async function handleEditFlowLabel(chatId: number, label: string): Promise<boole
 
     if (flow.stage === "line" && /^\d+$/.test(un)) {
       const line = Number.parseInt(un, 10);
-      const measure = await measureSide(chatId, flow.sideIndex, notebook.sides[flow.sideIndex]?.text ?? "");
+      const measure = await measureForWrite(chatId, notebook, flow.sideIndex);
       if (line < 1 || line > measure.linesPerPage) {
         await askWriteLine(chatId);
         return true;
@@ -3228,7 +3352,17 @@ async function handleEditFlowLabel(chatId: number, label: string): Promise<boole
       const skipMatch = /^(?:⏭\s*)?(\d+)$/.exec(un);
       if (skipMatch) {
         const skip = Number.parseInt(skipMatch[1], 10);
-        await updateSettings(chatId, { writeFlow: { ...flow, line: (flow.line ?? 1) + skip } });
+        const line = (flow.line ?? 1) + skip;
+        const measure = await measureForWrite(chatId, notebook, flow.sideIndex);
+        if (line > measure.linesPerPage) {
+          await sendMessage(
+            chatId,
+            `Betda ${measure.linesPerPage} ta qator bor — ${skip} qator tashlansa, yozuv betdan chiqib ketadi. Kamroq qator tanlang yoki ${L.writeNewSide} bilan yangi betdan boshlang.`,
+            writeKeyboard(chatId),
+          );
+          return true;
+        }
+        await updateSettings(chatId, { writeFlow: { ...flow, line } });
         await finishWritePosition(chatId);
         return true;
       }
@@ -3402,6 +3536,16 @@ async function saveStyle(chatId: number, name?: string): Promise<void> {
 
   const store = await styles();
   const list = store.list(chatId);
+  if (list.length >= MAX_STYLES_PER_CHAT) {
+    // Namuna olinayotganda Mini App'dan boshqa uslub qo'shilgan bo'lishi mumkin.
+    await updateSettings(chatId, { styleDraft: undefined, pending: undefined, styleStep: undefined, menu: "style" });
+    await sendMessage(
+      chatId,
+      `Ko'pi bilan ${MAX_STYLES_PER_CHAT} ta uslub saqlanadi — yangisini saqlash uchun keraksizini ${L.styleDelete} bilan o'chiring.`,
+      styleKeyboard(chatId),
+    );
+    return;
+  }
   const wanted = (name ? cleanStyleName(name) : null) ?? defaultStyleName(list);
   const record = await store.create({
     chatId,
@@ -3513,6 +3657,13 @@ async function handleStyleSample(chatId: number, fileId: string): Promise<void> 
  */
 async function handleMenuLabelInner(chatId: number, label: string): Promise<boolean> {
   const style = styleFor(chatId);
+  // Qiymat tugmalari («34», «Ko'k», «3 Neucha», «Katak»...) faqat o'z menyusi
+  // ochiq bo'lganda qabul qilinadi. Aks holda daftarga yozilayotgan oddiy matn
+  // («34», «1 sentyabr — bilimlar kuni», «Qora dengiz») sozlama deb tushunilib,
+  // daftarga yozilmay qolardi.
+  const menu = currentMenu(chatId);
+  const chat = rawSettings(chatId);
+  const inStyleFlow = Boolean(chat.styleStep || chat.styleDraft || chat.pending?.kind === "styleName");
 
   // 0. Yordam va chat ID: buyruqlar ro'yxati o'rniga tugmalar.
   if (label === L.help) {
@@ -3551,6 +3702,16 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
   ];
   const subMenu = subMenus.find(([text]) => text === label);
   if (subMenu) {
+    // Boshqa bo'limga o'tildi: chala qolgan yozish/o'chirish oqimi bekor
+    // bo'ladi — keyin yuborilgan «5» kabi matn eski oqimning qator raqami deb
+    // tushunilmasin.
+    await updateSettings(chatId, {
+      writeFlow: undefined,
+      deleteFlow: undefined,
+      lineButtons: undefined,
+      numberButtons: undefined,
+      sideButtons: undefined,
+    });
     // `📚 Daftarlar` ro'yxatida daftar bosilganda karta ochiladi; `✍️ Matn
     // kiritish` ro'yxatida esa daftar to'g'ridan-to'g'ri tanlanadi.
     if (subMenu[1] === "books") await updateSettings(chatId, { booksAction: "manage" });
@@ -3559,7 +3720,9 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
   }
 
   // 1a. Yozish joyi va tahrirlash oqimlarining tugmalari (raqamlar, betlar).
-  if (await handleEditFlowLabel(chatId, label)) return true;
+  // «❌ Bekor qilish» uslub namunasida ham, yozish/o'chirish oqimida ham bor:
+  // uslub oqimi ochiq bo'lsa, tugma unga tegishli.
+  if (!(inStyleFlow && label === L.styleCancel) && (await handleEditFlowLabel(chatId, label))) return true;
 
   // 1b. Daftar kartasi amallari (karta ochiq bo'lganda ko'rinadi).
   if (label === L.cardWrite || label === L.cardDownload || label === L.cardRename) {
@@ -3684,7 +3847,7 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
   }
 
   // 1d-0. O'chirish tanlovi: `🗑 <nom>` tugmasi bosildi.
-  if (unmark(label).startsWith("🗑 ")) {
+  if (chat.styleStep === "delete" && unmark(label).startsWith("🗑 ")) {
     const wanted = unmark(label).slice(2).trim();
     const store = await styles();
     const record = store.list(chatId).find((item) => item.name === wanted);
@@ -3730,19 +3893,21 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
   }
 
   if (label === L.text) {
+    await updateSettings(chatId, { writeFlow: undefined, deleteFlow: undefined });
     await offerNotebooks(chatId);
     return true;
   }
 
   // 2. Shrift sahifasini almashtirish.
-  if (label === L.prevPage || label === L.nextPage) {
+  if (menu === "fonts" && (label === L.prevPage || label === L.nextPage)) {
     const page = fontPageOf(chatId) + (label === L.prevPage ? -1 : 1);
     await openFontPage(chatId, page);
     return true;
   }
 
   // 3. Varaq soni tanlash (yangi daftar) — keyin qog'oz turi so'raladi.
-  const sheetChoice = SHEET_BUTTONS.find((option) => option.text === unmark(label));
+  const sheetChoice =
+    menu === "newbook" || menu === "books" ? SHEET_BUTTONS.find((option) => option.text === unmark(label)) : undefined;
   if (sheetChoice) {
     await askBookPaper(chatId, sheetChoice.sheets);
     return true;
@@ -3776,25 +3941,35 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
     }
   }
 
-  // 5. Shrift tanlash: "3 Neucha".
-  const fontMatch = /^(\d+)\s+(.+)$/.exec(unmark(label));
-  if (fontMatch) {
+  // 5. Shrift tanlash: "3 Neucha" — faqat shrift varaqasi ochiq bo'lganda va
+  // tugma matni aynan mos kelsa (raqam bilan boshlanadigan oddiy matn emas).
+  if (menu === "fonts") {
     const page = fontPageOf(chatId);
-    const index = Number.parseInt(fontMatch[1], 10) - 1;
-    const entry = FONT_LIBRARY.slice(page * FONT_PAGE_SIZE, (page + 1) * FONT_PAGE_SIZE)[index];
+    const pageFonts = FONT_LIBRARY.slice(page * FONT_PAGE_SIZE, (page + 1) * FONT_PAGE_SIZE);
+    const entry = pageFonts.find((item, index) => unmark(label) === `${index + 1} ${displayName(item.id)}`);
     if (entry) {
-      await updateSettings(chatId, { font: entry.id });
+      const hadPersonal = Boolean(activeStyle(chatId));
+      // Shrift tanlandi — shaxsiy uslub yoniq qolsa, tanlov hech qanday ta'sir
+      // qilmasdi (shaxsiy uslub o'z shriftini majburlaydi).
+      await updateSettings(chatId, { font: entry.id, ...(hadPersonal ? { styleId: undefined } : {}) });
       await sendMessage(
         chatId,
-        `✅ Yozuv uslubi: ${fontSummary(entry.id)}\n\nKeyingi rasmlar shu shriftda chiqadi.`,
-        fontKeyboard(chatId, page, FONT_LIBRARY.slice(page * FONT_PAGE_SIZE, (page + 1) * FONT_PAGE_SIZE).map((item) => item.id)),
+        [
+          `✅ Yozuv uslubi: ${fontSummary(entry.id)}`,
+          "",
+          "Keyingi rasmlar shu shriftda chiqadi.",
+          hadPersonal ? `Shaxsiy uslub o'chirildi — uni ${L.styleCopy} bo'limidan qayta yoqishingiz mumkin.` : "",
+        ]
+          .filter((row) => row.length > 0)
+          .join("\n"),
+        fontKeyboard(chatId, page, pageFonts.map((item) => item.id)),
       );
       return true;
     }
   }
 
   // 6. Yozuv sozlamalari qiymatlari.
-  const size = SIZE_OPTIONS.find((value) => String(value) === unmark(label));
+  const size = menu === "size" ? SIZE_OPTIONS.find((value) => String(value) === unmark(label)) : undefined;
   if (size) {
     const lineGap = Math.max(40, Math.round(size * 1.65));
     await updateSettings(chatId, { fontSize: size, lineGap });
@@ -3802,14 +3977,14 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
     return true;
   }
 
-  const wobble = WOBBLE_OPTIONS.find((option) => option.label === unmark(label));
+  const wobble = menu === "wobble" ? WOBBLE_OPTIONS.find((option) => option.label === unmark(label)) : undefined;
   if (wobble) {
     await updateSettings(chatId, { wobble: wobble.value });
     await sendMessage(chatId, `✅ Qo'l tebranishi: ${wobble.label}`, wobbleKeyboard(styleFor(chatId)));
     return true;
   }
 
-  const gap = GAP_OPTIONS.find((option) => option.label === unmark(label));
+  const gap = menu === "gap" ? GAP_OPTIONS.find((option) => option.label === unmark(label)) : undefined;
   if (gap) {
     const lineGap = Math.max(40, Math.round(style.fontSize * gap.ratio));
     await updateSettings(chatId, { lineGap });
@@ -3817,14 +3992,15 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
     return true;
   }
 
-  if (unmark(label) === unmark(MATH_ON) || unmark(label) === unmark(MATH_OFF)) {
-    const next = !style.mathMode;
+  if (menu === "math" && (unmark(label) === unmark(MATH_ON) || unmark(label) === unmark(MATH_OFF))) {
+    // Tugmada joriy holat yozilgan («yoniq»/«o'chiq») — bosilsa teskarisiga o'tadi.
+    const next = unmark(label) === unmark(MATH_OFF);
     await updateSettings(chatId, { mathMode: next });
     await sendMessage(chatId, next ? "✅ Matematika rejimi yoniq." : "✅ Matematika rejimi o'chiq.", mathKeyboard(styleFor(chatId)));
     return true;
   }
 
-  if (unmark(label) === unmark(SEND_PHOTO) || unmark(label) === unmark(SEND_FILE)) {
+  if (menu === "send" && (unmark(label) === unmark(SEND_PHOTO) || unmark(label) === unmark(SEND_FILE))) {
     const asFile = unmark(label) === unmark(SEND_FILE);
     await updateSettings(chatId, { asFile });
     await sendMessage(chatId, asFile ? "✅ Natija PNG fayl sifatida yuboriladi." : "✅ Natija rasm sifatida yuboriladi.", sendKeyboard(chatId));
@@ -3832,14 +4008,14 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
   }
 
   // 7. Siyoh ranglari va qog'oz turlari (✓ belgisi bilan keladi).
-  const ink = INK_IDS.find((id) => INK_BUTTON[id] === unmark(label));
+  const ink = menu === "ink" ? INK_IDS.find((id) => INK_BUTTON[id] === unmark(label)) : undefined;
   if (ink) {
     await updateSettings(chatId, { ink });
     await sendMessage(chatId, `✅ Siyoh rangi: ${INK_LABEL[ink]} (${INK_HEX[ink]})`, inkKeyboard(styleFor(chatId)));
     return true;
   }
 
-  const paper = PAPER_IDS.find((id) => PAPER_SHORT[id] === unmark(label));
+  const paper = menu === "paper" ? PAPER_IDS.find((id) => PAPER_SHORT[id] === unmark(label)) : undefined;
   if (paper) {
     await updateSettings(chatId, { paper });
     await sendMessage(chatId, `✅ Qog'oz turi: ${PAPER_LABEL[paper]}`, paperKeyboard(styleFor(chatId)));
@@ -3902,6 +4078,24 @@ function parseCommand(text: string): { command: string; args: string[] } {
 
 async function handleCommand(chatId: number, text: string): Promise<void> {
   const { command, args } = parseCommand(text);
+
+  // Buyruq — yangi ish boshlandi: kutib turgan nom so'rovi va chala oqimlar
+  // bekor bo'ladi. Aks holda /start dan keyin yozilgan uy vazifasi matni daftar
+  // nomi bo'lib qolardi.
+  if (command.startsWith("/") && command.length > 1) {
+    const chat = rawSettings(chatId);
+    if (chat.pending || chat.writeFlow || chat.deleteFlow || chat.styleDraft) {
+      await updateSettings(chatId, {
+        pending: undefined,
+        writeFlow: undefined,
+        deleteFlow: undefined,
+        styleDraft: undefined,
+        lineButtons: undefined,
+        numberButtons: undefined,
+        sideButtons: undefined,
+      });
+    }
+  }
 
   if (command === "/start") {
     await updateSettings(chatId, { menu: "main" });
@@ -3971,14 +4165,14 @@ async function handleCommand(chatId: number, text: string): Promise<void> {
       return;
     }
 
-    await updateSettings(chatId, { font: entry.id });
+    await updateSettings(chatId, { font: entry.id, styleId: undefined });
     await sendMessage(chatId, `✅ Yozuv uslubi: ${fontSummary(entry.id)}`, mainKeyboard());
     return;
   }
 
   const quickFont = QUICK_FONTS[command];
   if (quickFont) {
-    await updateSettings(chatId, { font: quickFont });
+    await updateSettings(chatId, { font: quickFont, styleId: undefined });
     await sendMessage(chatId, `✅ Yozuv uslubi: ${fontSummary(quickFont)}`, mainKeyboard());
     return;
   }
@@ -4109,6 +4303,16 @@ async function processUpdateSafely(update: TgUpdate): Promise<void> {
   }
 }
 
+/** Update'ni o'z chatining navbatiga qo'yadi (chatsiz update darhol bajariladi). */
+function dispatchUpdate(update: TgUpdate): void {
+  const chatId = update.message?.chat?.id;
+  if (typeof chatId !== "number") {
+    void processUpdateSafely(update);
+    return;
+  }
+  void inChatQueue(chatId, () => processUpdateSafely(update));
+}
+
 /* ------------------------------------------------------------------ */
 /* Rejimlar                                                            */
 /* ------------------------------------------------------------------ */
@@ -4136,7 +4340,7 @@ async function startPolling(): Promise<void> {
       });
       for (const update of updates ?? []) {
         offset = Math.max(offset, update.update_id + 1);
-        await processUpdateSafely(update);
+        dispatchUpdate(update);
       }
     } catch (error) {
       console.error("getUpdates xatosi:", (error as Error).message);
@@ -4172,10 +4376,12 @@ async function startHttpServer(options: { webhookBaseUrl?: string } = {}): Promi
   const handleMiniApp = createMiniAppHandler({
     token: process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "",
     allowedOrigins,
-    send: sendMiniAppText,
-    state: miniAppState,
-    notebook: miniAppNotebook,
-    style: miniAppStyle,
+    // Mini App amallari ham chat navbatiga tushadi: chatdagi xabar bilan bir
+    // vaqtda kelgan Studio so'rovi daftarni ikki tomondan o'zgartirmasin.
+    send: (request) => inChatQueue(request.chatId, () => sendMiniAppText(request)),
+    state: (request) => inChatQueue(request.chatId, () => miniAppState(request)),
+    notebook: (request) => inChatQueue(request.chatId, () => miniAppNotebook(request)),
+    style: (request) => inChatQueue(request.chatId, () => miniAppStyle(request)),
   });
 
   const server = createServer((request, response) => {
@@ -4216,7 +4422,7 @@ async function startHttpServer(options: { webhookBaseUrl?: string } = {}): Promi
         console.error("Update JSON o'qilmadi:", (error as Error).message);
         return;
       }
-      void processUpdateSafely(update);
+      dispatchUpdate(update);
     });
     request.on("error", (error) => {
       console.error("So'rov xatosi:", error.message);
@@ -4227,7 +4433,7 @@ async function startHttpServer(options: { webhookBaseUrl?: string } = {}): Promi
   await new Promise<void>((done) => server.listen(port, "0.0.0.0", done));
   const routes = [
     HEALTH_PATH,
-    ...(appUrl ? [MINI_APP_PATH, MINI_APP_STATE_PATH, MINI_APP_NOTEBOOK_PATH] : []),
+    ...(appUrl ? [MINI_APP_PATH, MINI_APP_STATE_PATH, MINI_APP_NOTEBOOK_PATH, MINI_APP_STYLE_PATH] : []),
     ...(baseUrl ? [WEBHOOK_PATH] : []),
   ];
   console.log(`🌐 HTTP server 0.0.0.0:${port} da tinglayapti (${routes.join(", ")}).`);

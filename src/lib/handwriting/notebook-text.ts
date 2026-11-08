@@ -54,9 +54,12 @@ export function tokenizeText(text: string): TextToken[] {
   let word = "";
   let started = false;
 
+  // Birinchi so'zdan oldingi qator uzilishlari ham saqlanadi: «5-qatordan
+  // yozish» matn boshidagi bo'sh qatorlar bilan ifodalanadi, ular yo'qolsa
+  // tahrirdan keyin yozuv 1-qatorga sakrab chiqardi.
   const flush = () => {
     if (!started || word.length === 0) return;
-    tokens.push({ word, newlinesBefore: tokens.length === 0 ? 0 : newlines });
+    tokens.push({ word, newlinesBefore: newlines });
     word = "";
     started = false;
     newlines = 0;
@@ -68,7 +71,9 @@ export function tokenizeText(text: string): TextToken[] {
       newlines += 1;
       continue;
     }
-    if (ch === " " || ch === "\t") {
+    // `wordsOf()` bilan bir xil bo'linish: har qanday bo'shliq belgisi
+    // (NBSP ham) so'zni tugatadi — aks holda so'z indekslari mos kelmaydi.
+    if (/\s/.test(ch)) {
       flush();
       continue;
     }
@@ -196,10 +201,13 @@ export function deleteWordRange(text: string, from: number, to: number): { text:
     })),
   );
   const kept = [...tokens.slice(0, start), ...tokens.slice(end + 1)];
-  if (kept.length > 0 && start > 0) {
-    // O'chirilgan oraliqning boshidagi ajratgich saqlanadi (qator tuzilishi
-    // o'zgarmasin): oldingi so'zning ajratgichi o'z holida qoladi.
-    kept[0] = { ...kept[0], newlinesBefore: tokens[start].newlinesBefore };
+  if (end + 1 < tokens.length) {
+    // Qolgan qatorlar o'z joyida turishi uchun o'chirilgan oraliqdagi barcha
+    // qator uzilishlari oraliqdan keyingi so'zga o'tadi (daftarda o'chirilgan
+    // joy bo'sh qoladi, pastdagi yozuv yuqoriga siljimaydi).
+    let newlines = 0;
+    for (let index = start; index <= end + 1; index += 1) newlines += tokens[index].newlinesBefore;
+    kept[start] = { ...kept[start], newlinesBefore: newlines };
   }
   return { text: tokensToText(kept), removed };
 }

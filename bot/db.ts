@@ -19,7 +19,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { FontId, PaperType, PersonalStyle } from "../src/lib/handwriting/types";
+import type { FontId, NotebookStyle, PaperType, PersonalStyle } from "../src/lib/handwriting/types";
 
 export type NotebookSheets = 12 | 36 | 48 | 96;
 
@@ -32,9 +32,29 @@ export const SHEET_CHOICES: NotebookSheets[] = [12, 36, 48, 96];
  */
 export const PAPER_CHOICES: PaperType[] = ["lined", "grid", "plain"];
 
+/**
+ * Bet qaysi uslubda yozilgani (shrift, o'lcham, siyoh, qator oralig'i...).
+ *
+ * Haqiqiy daftarda yozilgan bet keyin ruchka almashtirilsa ham o'zgarmaydi.
+ * Shu sababli bet yozilgan paytdagi uslub betning o'zida saqlanadi: keyinroq
+ * sozlamalar o'zgarsa ham eski betlar (PDF, qayta ko'rish, orqaga qaytarish)
+ * aynan yozilgandagidek chiziladi va matn betdan toshib ketmaydi.
+ * Qog'oz turi daftarniki, varaq tomoni esa bet indeksidan olinadi.
+ */
+export type SideStyle = Partial<Omit<NotebookStyle, "paper" | "seed" | "startSide">>;
+
 export interface NotebookSide {
   text: string;
   createdAt: number;
+  /** Bet yozilgan paytdagi uslub (eski yozuvlarda yo'q — joriy sozlama olinadi). */
+  style?: SideStyle;
+}
+
+/** Bet o'zgarishi: indeks, yangi matn va (ixtiyoriy) shu matn yozilgan uslub. */
+export interface SideChange {
+  index: number;
+  text: string;
+  style?: SideStyle;
 }
 
 /**
@@ -47,8 +67,8 @@ export interface NotebookEdit {
   at: number;
   /** Foydalanuvchiga ko'rsatiladigan qisqa izoh ("yozuv", "o'chirish"). */
   label: string;
-  /** O'zgargan betlar: indeks → eski matn. */
-  before: { index: number; text: string }[];
+  /** O'zgargan betlar: indeks → eski matn (va eski uslub). */
+  before: SideChange[];
   /** Amal natijasida qo'shilgan betlar soni (orqaga qaytarishda olib tashlanadi). */
   addedSides: number;
 }
@@ -96,7 +116,7 @@ export interface NotebookStore {
    * tarixga yozadi. `changes` indekslari ketma-ket: mavjud betlar almashtiriladi,
    * `sides.length` dan boshlab yangi betlar qo'shiladi.
    */
-  applySides(id: string, changes: { index: number; text: string }[], label: string): Promise<boolean>;
+  applySides(id: string, changes: SideChange[], label: string): Promise<boolean>;
   /** Oxirgi amalni orqaga qaytaradi (tarix bo'sh bo'lsa `null`). */
   undo(id: string): Promise<NotebookEdit | null>;
   /** Oxirgi amal tavsifi (tugma izohi uchun). */
@@ -146,13 +166,41 @@ export function cleanTitle(value: string): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+/** Bet uslubini tekshiradi: faqat ma'lum kalitlar va to'g'ri turdagi qiymatlar qoladi. */
+export function sanitizeSideStyle(value: unknown): SideStyle | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const style: SideStyle = {};
+  const num = (key: string): number | undefined =>
+    typeof raw[key] === "number" && Number.isFinite(raw[key]) ? (raw[key] as number) : undefined;
+  if (typeof raw.font === "string" && raw.font) style.font = raw.font;
+  if (typeof raw.ink === "string" && raw.ink) style.ink = raw.ink as SideStyle["ink"];
+  if (typeof raw.pageFormat === "string" && raw.pageFormat) style.pageFormat = raw.pageFormat as SideStyle["pageFormat"];
+  const fontSize = num("fontSize");
+  if (fontSize !== undefined) style.fontSize = Math.min(120, Math.max(10, fontSize));
+  const lineGap = num("lineGap");
+  if (lineGap !== undefined) style.lineGap = Math.min(200, Math.max(20, lineGap));
+  const marginLeft = num("marginLeft");
+  if (marginLeft !== undefined) style.marginLeft = Math.min(400, Math.max(0, marginLeft));
+  const wobble = num("wobble");
+  if (wobble !== undefined) style.wobble = Math.min(1, Math.max(0, wobble));
+  if (typeof raw.marginLine === "boolean") style.marginLine = raw.marginLine;
+  if (typeof raw.mathMode === "boolean") style.mathMode = raw.mathMode;
+  if (raw.personal && typeof raw.personal === "object" && !Array.isArray(raw.personal)) {
+    style.personal = raw.personal as PersonalStyle;
+  }
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
 /** Fayldagi yozuvni tekshirib, to'g'ri shaklga keltiradi (buzilganlar tashlanadi). */
 function sanitizeSide(value: unknown): NotebookSide | null {
   if (!value || typeof value !== "object") return null;
   const side = value as Partial<NotebookSide>;
+  const style = sanitizeSideStyle(side.style);
   return {
     text: typeof side.text === "string" ? side.text : "",
     createdAt: typeof side.createdAt === "number" && Number.isFinite(side.createdAt) ? side.createdAt : Date.now(),
+    ...(style ? { style } : {}),
   };
 }
 
@@ -191,19 +239,60 @@ function sanitizeHistory(value: unknown): NotebookEdit[] {
     const raw = item as Partial<NotebookEdit>;
     if (!Array.isArray(raw.before)) continue;
     const before = raw.before
-      .filter((entry): entry is { index: number; text: string } =>
+      .filter((entry): entry is SideChange =>
         Boolean(entry) && typeof entry.index === "number" && typeof entry.text === "string",
       )
-      .map((entry) => ({ index: Math.max(0, Math.floor(entry.index)), text: entry.text }));
-    if (before.length === 0) continue;
+      .map((entry) => {
+        const style = sanitizeSideStyle(entry.style);
+        return { index: Math.max(0, Math.floor(entry.index)), text: entry.text, ...(style ? { style } : {}) };
+      });
+    const addedSides =
+      typeof raw.addedSides === "number" && Number.isFinite(raw.addedSides) ? Math.max(0, Math.floor(raw.addedSides)) : 0;
+    if (before.length === 0 && addedSides === 0) continue;
     edits.push({
       at: typeof raw.at === "number" && Number.isFinite(raw.at) ? raw.at : Date.now(),
       label: typeof raw.label === "string" ? raw.label.slice(0, 60) : "tahrir",
       before,
-      addedSides: typeof raw.addedSides === "number" && Number.isFinite(raw.addedSides) ? Math.max(0, Math.floor(raw.addedSides)) : 0,
+      addedSides,
     });
   }
   return edits.slice(-MAX_EDIT_HISTORY);
+}
+
+/**
+ * JSON faylga ketma-ket va atomar yozuvchi.
+ *
+ * Bir vaqtda bir nechta saqlash so'rovi kelsa (bir nechta foydalanuvchi, Mini
+ * App so'rovlari), ular bitta vaqtinchalik faylga parallel yozib, faylni
+ * buzib qo'yishi yoki eskiroq holat yangisini bosib ketishi mumkin edi.
+ * Endi yozuvlar navbat bilan bajariladi va har biri **bajarilish paytidagi**
+ * eng yangi holatni yozadi; navbatda kutib turgan ortiqcha yozuvlar
+ * birlashtiriladi.
+ */
+export function createJsonWriter(dir: string, file: string, label: string, snapshot: () => unknown): () => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  let queued: Promise<void> | null = null;
+
+  const write = async (): Promise<void> => {
+    queued = null;
+    try {
+      await mkdir(dir, { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      await writeFile(tmp, JSON.stringify(snapshot(), null, 2), "utf8");
+      await rename(tmp, file);
+    } catch (error) {
+      console.warn(`${label} saqlanmadi:`, (error as Error).message);
+    }
+  };
+
+  return () => {
+    // Navbatda hali boshlanmagan yozuv bo'lsa — u baribir eng yangi holatni yozadi.
+    if (queued) return queued;
+    const next = chain.then(write);
+    queued = next;
+    chain = next;
+    return next;
+  };
 }
 
 export async function createStore(dataDir: string): Promise<NotebookStore> {
@@ -235,17 +324,12 @@ export async function createStore(dataDir: string): Promise<NotebookStore> {
     }
   }
 
-  async function save(): Promise<void> {
-    try {
-      await mkdir(dataDir, { recursive: true });
-      const payload: DbFile = { version: DB_VERSION, notebooks: Array.from(notebooks.values()) };
-      const tmp = `${file}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify(payload, null, 2), "utf8");
-      await rename(tmp, file);
-    } catch (error) {
-      console.warn("notebooks.json saqlanmadi:", (error as Error).message);
-    }
-  }
+  const save = createJsonWriter(
+    dataDir,
+    file,
+    "notebooks.json",
+    (): DbFile => ({ version: DB_VERSION, notebooks: Array.from(notebooks.values()) }),
+  );
 
   function nextId(): string {
     for (let attempt = 0; attempt < 64; attempt += 1) {
@@ -299,29 +383,44 @@ export async function createStore(dataDir: string): Promise<NotebookStore> {
      * `changes` indekslari o'sish tartibida bo'lishi kerak: mavjud betlar
      * almashtiriladi, `sides.length` dan boshlab esa yangi bet qo'shiladi.
      */
-    async applySides(id: string, changes: { index: number; text: string }[], label: string): Promise<boolean> {
+    async applySides(id: string, changes: SideChange[], label: string): Promise<boolean> {
       const notebook = notebooks.get(id);
       if (!notebook || changes.length === 0) return false;
 
-      const before: { index: number; text: string }[] = [];
+      // Avval butun o'zgarishlar ro'yxati tekshiriladi, keyingina daftarga
+      // tegiladi: o'rtada xato chiqsa daftar yarim o'zgargan holda qolmasin.
+      let length = notebook.sides.length;
+      for (const change of changes) {
+        if (!Number.isInteger(change.index) || change.index < 0 || change.index > length) return false;
+        if (change.index === length) {
+          if (length >= capacityOf(notebook)) return false;
+          length += 1;
+        }
+      }
+
+      const before: SideChange[] = [];
+      const seen = new Set<number>();
       let addedSides = 0;
       for (const change of changes) {
-        if (change.index < 0 || change.index > notebook.sides.length) return false;
+        const style = change.style ? { ...change.style } : undefined;
         if (change.index === notebook.sides.length) {
-          if (usedSidesOf(notebook) >= capacityOf(notebook)) return false;
-          notebook.sides.push({ text: change.text, createdAt: Date.now() });
+          notebook.sides.push({ text: change.text, createdAt: Date.now(), ...(style ? { style } : {}) });
           addedSides += 1;
+          seen.add(change.index);
           continue;
         }
-        before.push({ index: change.index, text: notebook.sides[change.index].text });
-        notebook.sides[change.index].text = change.text;
+        const side = notebook.sides[change.index];
+        // Bir bet bir amalda ikki marta o'zgarsa, orqaga qaytarish uchun eng
+        // birinchi (asl) holati saqlanadi.
+        if (!seen.has(change.index)) {
+          before.push({ index: change.index, text: side.text, ...(side.style ? { style: side.style } : {}) });
+          seen.add(change.index);
+        }
+        side.text = change.text;
+        if (style) side.style = style;
       }
-      if (before.length === 0 && addedSides === 0) return false;
 
       const history = notebook.history ?? [];
-      // Yangi bet qo'shilgan bo'lsa, orqaga qaytarishda uni o'chirish uchun
-      // indeksni ham yozib qo'yamiz (matni bo'sh — tiklanadigan narsa yo'q).
-      if (addedSides > 0) before.push({ index: notebook.sides.length - 1, text: "" });
       history.push({ at: Date.now(), label, before, addedSides });
       notebook.history = history.slice(-MAX_EDIT_HISTORY);
 
@@ -336,11 +435,16 @@ export async function createStore(dataDir: string): Promise<NotebookStore> {
       const edit = history.pop();
       if (!edit) return null;
 
+      // Avval amal qo'shgan betlar olib tashlanadi, keyin o'zgargan betlarning
+      // eski matni (va eski uslubi) tiklanadi.
+      for (let index = 0; index < edit.addedSides; index += 1) notebook.sides.pop();
       for (const entry of edit.before) {
         const side = notebook.sides[entry.index];
-        if (side) side.text = entry.text;
+        if (!side) continue;
+        side.text = entry.text;
+        if (entry.style) side.style = entry.style;
+        else delete side.style;
       }
-      for (let index = 0; index < edit.addedSides; index += 1) notebook.sides.pop();
       notebook.history = history;
 
       await save();
@@ -354,13 +458,19 @@ export async function createStore(dataDir: string): Promise<NotebookStore> {
     },
 
     async create(input: NotebookCreateInput): Promise<Notebook> {
-      const existing = Array.from(notebooks.values()).filter((notebook) => notebook.chatId === input.chatId);
+      const taken = new Set(
+        Array.from(notebooks.values())
+          .filter((notebook) => notebook.chatId === input.chatId)
+          .map((notebook) => notebook.title),
+      );
+      let number = 1;
+      while (taken.has(`${number}-daftar`)) number += 1;
       const notebook: Notebook = {
         id: nextId(),
         chatId: input.chatId,
         sheets: input.sheets,
         paper: input.paper ?? "lined",
-        title: (input.title ? cleanTitle(input.title) : null) ?? `${existing.length + 1}-daftar`,
+        title: (input.title ? cleanTitle(input.title) : null) ?? `${number}-daftar`,
         createdAt: Date.now(),
         sides: [],
       };
@@ -528,17 +638,12 @@ export async function createStyleStore(dataDir: string): Promise<StyleStore> {
     }
   }
 
-  async function save(): Promise<void> {
-    try {
-      await mkdir(dataDir, { recursive: true });
-      const payload: StylesFile = { version: STYLES_VERSION, styles: Array.from(records.values()) };
-      const tmp = `${file}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify(payload, null, 2), "utf8");
-      await rename(tmp, file);
-    } catch (error) {
-      console.warn("styles.json saqlanmadi:", (error as Error).message);
-    }
-  }
+  const save = createJsonWriter(
+    dataDir,
+    file,
+    "styles.json",
+    (): StylesFile => ({ version: STYLES_VERSION, styles: Array.from(records.values()) }),
+  );
 
   function nextId(): string {
     for (let attempt = 0; attempt < 64; attempt += 1) {

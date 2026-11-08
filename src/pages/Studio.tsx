@@ -124,6 +124,23 @@ export default function Studio() {
     setStartLine(null);
   }, [activeNotebookId, sideIndex, sideNextLine]);
 
+  /**
+   * Mini App ochilganda sozlamalar botdagi joriy sozlamalardan boshlanadi.
+   *
+   * Avval Studio har doim standart sozlamalar bilan ochilardi va «Chatga
+   * yuborish» ularni botga yozib yuborardi — foydalanuvchining botda tanlagan
+   * siyohi, shrifti va o'lchami jimgina standartga qaytib qolardi. Faqat
+   * birinchi javobda qo'llanadi: keyin foydalanuvchi o'zgartirgan sozlamalar
+   * qayta yuklashda bosilib ketmasin.
+   */
+  const botStyle = miniApp.state.state?.style;
+  const botStyleApplied = useRef(false);
+  useEffect(() => {
+    if (!miniApp.active || botStyleApplied.current || !botStyle) return;
+    botStyleApplied.current = true;
+    setStyle((prev) => ({ ...prev, ...botStyle }));
+  }, [miniApp.active, botStyle]);
+
   const updateStyle = useCallback((patch: Partial<NotebookStyle>) => {
     setStyle((prev) => ({ ...prev, ...patch }));
   }, []);

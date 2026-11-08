@@ -850,7 +850,7 @@ export const MiniAppStudio = memo(function MiniAppStudio({
                 miniApp.state.state?.notebooks.find(
                   (entry) => entry.id === miniApp.state.state?.activeId,
                 )?.usedSides ?? 0
-              }`}
+              }:${miniApp.revision}`}
             />
             {side && (
               <p className="px-1 text-xs leading-relaxed text-pencil/70">
