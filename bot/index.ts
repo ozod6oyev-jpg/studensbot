@@ -71,7 +71,7 @@ import { renderFontSheet } from "../src/lib/handwriting/font-sheet";
 import { renderNotebookPdf, slugifyTitle } from "../src/lib/handwriting/notebook-pdf";
 import { fitToSingleSide } from "../src/lib/handwriting/fit";
 import { FALLBACK_FONT_ID, FONT_LIBRARY, fontEntry } from "../src/lib/handwriting/fonts.generated";
-import { INK_OPTIONS, PAGE_FORMAT_OPTIONS, PAPER_OPTIONS, categoryLabel, fontSupportsCyrillic } from "../src/lib/handwriting/options";
+import { INK_OPTIONS, PAGE_FORMAT_OPTIONS, PAPER_OPTIONS, categoryLabel, fontSupportsCyrillic, formatForPaper } from "../src/lib/handwriting/options";
 import { fontDisplayName, fontSummary } from "../src/lib/handwriting/names";
 import { calibrateStyle, personalSummary, type CalibrationResult } from "../src/lib/handwriting/calibrate";
 import { parseFont } from "../src/lib/handwriting/font";
@@ -1267,7 +1267,7 @@ function settingsText(chatId: number): string {
     "⚙️ Sozlamalar",
     "",
     `• Siyoh: ${INK_LABEL[style.ink]} (${INK_HEX[style.ink]})`,
-    `• Qog'oz: ${PAPER_LABEL[style.paper]} (A4)`,
+    `• Qog'oz: ${PAPER_LABEL[style.paper]} (${style.paper === "plain" ? "A4, 210×297 mm" : "daftar beti, 170×205 mm"})`,
     `• Yozuv: ${fontSummary(style.font)}`,
     `• Uslub: ${styleStatus(chatId)}`,
     `• O'lcham: ${style.fontSize}px • Qator: ${style.lineGap}px • Tebranish: ${style.wobble.toFixed(2)}`,
@@ -1296,10 +1296,11 @@ function writingText(chatId: number): string {
 function paperText(chatId: number): string {
   const style = styleFor(chatId);
   return [
-    "📄 Qog'oz turi (A4)",
+    "📄 Qog'oz turi",
     "",
     ...PAPER_OPTIONS.map((option) => `${mark(style.paper === option.id, PAPER_SHORT[option.id])} — ${option.hint}`),
     "",
+    "Yo'l-yo'l va katak — maktab daftari o'lchamida (170×205 mm), toza qog'oz — A4 (210×297 mm).",
     "Bu tanlov daftarsiz varaqalar uchun (masalan, Studio'dan yuborilganda).",
     "Daftar ichida uning o'z qog'ozi ishlatiladi — u daftar yaratishda tanlanadi.",
   ].join("\n");
@@ -1496,7 +1497,11 @@ function sideStyle(chatId: number, sideIndex: number): NotebookStyle {
  * katak daftar birga bo'lishi mumkin).
  */
 function notebookStyle(chatId: number, notebook: Notebook, sideIndex: number): NotebookStyle {
-  const base: NotebookStyle = { ...sideStyle(chatId, sideIndex), paper: notebook.paper };
+  const base: NotebookStyle = {
+    ...sideStyle(chatId, sideIndex),
+    paper: notebook.paper,
+    pageFormat: formatForPaper(notebook.paper),
+  };
   // Bet qaysi uslubda yozilgan bo'lsa, shunday chiziladi: keyin sozlamalar
   // o'zgarsa ham yozilgan bet o'zgarmaydi (eski betlarda uslub saqlanmagan —
   // ular joriy sozlama bilan chiziladi).
@@ -2247,7 +2252,14 @@ function sideSnapshot(style: NotebookStyle): SideStyle {
  * joylashtiriladi, bet esa shu uslubni o'zida saqlab qoladi.
  */
 function writeStyle(chatId: number, notebook: Notebook, sideIndex: number): NotebookStyle {
-  return { ...styleFor(chatId), paper: notebook.paper, startSide: sideOf(sideIndex) };
+  // Varaq o'lchami daftarning qog'oziga bog'liq: yo'l-yo'l va katak daftar
+  // beti A4 oq qog'ozdan kichik (170×205 mm), oq qog'ozli daftar esa A4.
+  return {
+    ...styleFor(chatId),
+    paper: notebook.paper,
+    pageFormat: formatForPaper(notebook.paper),
+    startSide: sideOf(sideIndex),
+  };
 }
 
 /**
@@ -4017,7 +4029,7 @@ async function handleMenuLabelInner(chatId: number, label: string): Promise<bool
 
   const paper = menu === "paper" ? PAPER_IDS.find((id) => PAPER_SHORT[id] === unmark(label)) : undefined;
   if (paper) {
-    await updateSettings(chatId, { paper });
+    await updateSettings(chatId, { paper, pageFormat: formatForPaper(paper) });
     await sendMessage(chatId, `✅ Qog'oz turi: ${PAPER_LABEL[paper]}`, paperKeyboard(styleFor(chatId)));
     return true;
   }
@@ -4179,7 +4191,7 @@ async function handleCommand(chatId: number, text: string): Promise<void> {
 
   const paper = PAPER_IDS.find((id) => command === `/${id}`);
   if (paper) {
-    await updateSettings(chatId, { paper });
+    await updateSettings(chatId, { paper, pageFormat: formatForPaper(paper) });
     await sendMessage(chatId, `✅ Qog'oz turi: ${PAPER_LABEL[paper]}`, mainKeyboard());
     return;
   }

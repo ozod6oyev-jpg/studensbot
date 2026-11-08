@@ -41,7 +41,7 @@ export type FontId = string;
  * galereyasidagi plitkalar uchun): tez chiziladi va UI'dagi format
  * ro'yxatida ko'rsatilmaydi.
  */
-export type PageFormat = "a4" | "a5" | "square" | "strip";
+export type PageFormat = "notebook" | "a4" | "a5" | "square" | "strip";
 
 /**
  * Foydalanuvchining o'z yozuvidan olingan uslub ("uslubimni nusxalash" uchun).
@@ -113,7 +113,8 @@ export const DEFAULT_STYLE: NotebookStyle = {
   wobble: 0.55,
   seed: 7,
   mathMode: true,
-  pageFormat: "a4",
+  // Standart qog'oz yo'l-yo'l daftar — demak varaq ham daftar o'lchamida.
+  pageFormat: "notebook",
   startSide: "recto",
 };
 

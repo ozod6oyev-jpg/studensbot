@@ -9,7 +9,7 @@ formulalari uchun ham ishlaydi.
 
 - 📝 Matnni qatorlarga bo'lib, chegaraga yetganda so'zni keyingi qatorga ko'chiradi.
 - 📄 Varaq to'lganda keyingi varaqani ochadi; daftardagidek **old tomonida chegara chapda, orqa tomonida o'ngda** bo'ladi va yozuv varaqdan varaqqa uzluksiz davom etadi.
-- 📐 **Yo'l-yo'l** (chiziqli, chegarasi qizil chiziqli), **katak** (5 mm) va **toza** oq varaq — hammasi A4 o'lchamda.
+- 📐 **Yo'l-yo'l** (chiziqli, chegarasi qizil chiziqli), **katak** (5 mm) va **toza** oq varaq. Yo'l-yo'l va katak betlar maktab daftari o'lchamida (170×205 mm), toza oq varaq — A4 (210×297 mm); yozuv va katak har birida bir xil haqiqiy kattalikda.
 - 🖋 **39 shriftdan iborat qo'lyozma kutubxonasi**, 6 kategoriyada: erkin qo'lyozma, ozoda yozuv, bosma (pechat) uslub, kitobiy kursiv, mo'yqalam-bo'r va bolalar yozuvi. Shulardan 13 tasi kirillcha matnni ham biladi.
 - 🎨 **O'nta siyoh rangi**: ko'k, qora, qalam, yashil, qizil, siyohrang, to'q sariq, pushti, havorang, jigarrang.
 - 📚 **Daftar bazasi**: foydalanuvchi 12, 36, 48 yoki 96 varaqli daftar yaratadi (har varaqning ikki tomoni bor) va yozgan matni shu daftarga varaqma-varaq joylashib boradi. Daftarga **nom berish** va **nomini o'zgartirish** mumkin, u **kitobdek PDF** qilib yuklab olinadi.
@@ -188,7 +188,7 @@ O'chirish ham orqaga qaytariladi (`↩️ Oxirgi amalni qaytarish`) — daftar o
 qaytadi.
 
 **Daftarni kitobdek yuklab olish:** `⬇️ PDF yuklab olish` bosilganda daftardagi barcha yozilgan
-betlar ketma-ket (old tomon, orqa tomon, keyingi varaq, …) **A4 sahifali ko'p betli PDF** qilib
+betlar ketma-ket (old tomon, orqa tomon, keyingi varaq, …) **ko'p betli PDF** (betlar daftar o'lchamida, oq qog'ozli daftarda — A4) qilib
 yuboriladi (sahifalar joriy siyoh va shrift hamda **daftarning o'z qog'ozi** bilan chiziladi) — fayl nomi `<daftar nomi>.pdf`; xuddi asl daftarni varaqlayotgandek o'qib yoki chop etib
 bo'ladi. Varaq soni juda ko'p bo'lsa, PDF bir necha qismga bo'linadi (`-1-qism`, `-2-qism`, …). U
 `🖼 Yuborish turi` sozlamasidan qat'i nazar **hujjat** sifatida yuboriladi.

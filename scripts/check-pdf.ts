@@ -249,8 +249,10 @@ async function main(): Promise<void> {
   assert(bookFacts.pages === 3, `kitobda 3 PDF sahifa (${bookFacts.pages})`);
   assert(bookFacts.images.length === 3, `kitobda 3 rasm (${bookFacts.images.length})`);
   assert(
-    bookFacts.images.every((image) => image.width === 1240 && image.height === 1754),
-    "kitob sahifalari A4 o'lchamda chizilgan (1240x1754)",
+    // Standart qog'oz yo'l-yo'l daftar: beti maktab daftari o'lchamida
+    // (170×205 mm → 1004×1211), A4 oq qog'ozdan kichik.
+    bookFacts.images.every((image) => image.width === 1004 && image.height === 1211),
+    `kitob sahifalari daftar o'lchamida chizilgan (1004x1211: ${bookFacts.images.map((image) => `${image.width}x${image.height}`).join(", ")})`,
   );
 
   // Har bir betda siyoh borligini piksel orqali tekshiramiz.
@@ -276,7 +278,9 @@ async function main(): Promise<void> {
         const r = image.data[at];
         const g = image.data[at + 1];
         const b = image.data[at + 2];
-        if (r > 170 && g < 140 && b < 150) count += 1;
+        // Chegara chizig'i och qizil (~224,143,153): qizil kanal boshqalardan
+        // sezilarli baland — JPEG siqilganda ham shu farq saqlanadi.
+        if (r > 180 && r - g > 50 && r - b > 45) count += 1;
       }
       if (count > bestCount) {
         bestCount = count;
@@ -285,10 +289,13 @@ async function main(): Promise<void> {
     }
     return bestCount >= 50 ? best : -1;
   };
-  assert(marginColumn(versoImage) > 900, `kitobdagi orqa tomonda chegara o'ngda (x = ${marginColumn(versoImage)})`);
+  assert(
+    marginColumn(versoImage) > versoImage.width * 0.7,
+    `kitobdagi orqa tomonda chegara o'ngda (x = ${marginColumn(versoImage)})`,
+  );
   const rectoImage = jpeg.decode(bookFacts.images[0].jpegBytes, { useTArray: true });
   const rectoMargin = marginColumn(rectoImage);
-  assert(rectoMargin > 0 && rectoMargin < 400, `kitobdagi old tomonda chegara chapda (x = ${rectoMargin})`);
+  assert(rectoMargin > 0 && rectoMargin < rectoImage.width * 0.3, `kitobdagi old tomonda chegara chapda (x = ${rectoMargin})`);
 
   // Kichik byudjet: har bet alohida qism bo'lishi va betlar yo'qolmasligi kerak.
   const split = await renderNotebookPdf({

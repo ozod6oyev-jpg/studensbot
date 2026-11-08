@@ -8,9 +8,9 @@ import { createRng } from "./rng";
 import type { FontId, InkColor, NotebookStyle, PageFormat, PaperType } from "./types";
 
 export const PAPER_OPTIONS: { id: PaperType; label: string; hint: string }[] = [
-  { id: "lined", label: "Yo'l-yo'l", hint: "Chiziqli daftar — adabiyot, insho, diktant" },
-  { id: "grid", label: "Katak", hint: "Katak daftar — matematika, algebra, geometriya" },
-  { id: "plain", label: "Toza", hint: "Chiziqsiz oq varaq" },
+  { id: "lined", label: "Yo'l-yo'l", hint: "Chiziqli daftar (170×205 mm) — adabiyot, insho, diktant" },
+  { id: "grid", label: "Katak", hint: "Katak daftar (170×205 mm) — matematika, algebra, geometriya" },
+  { id: "plain", label: "Toza", hint: "Chiziqsiz oq varaq (A4)" },
 ];
 
 /** Siyoh ranglari — maksimum 10 ta (hammasi bir-biridan ajralib turadi). */
@@ -125,7 +125,16 @@ export const STYLE_RANGES = {
   wobble: { min: 0, max: 1 },
 } as const;
 
+/**
+ * Varaq formatlari. Hammasi bir xil zichlikda (A4: 1240 px = 210 mm, ya'ni
+ * ~5,9 px/mm), shuning uchun yozuv, qator oralig'i va katak har bir formatda
+ * bir xil haqiqiy kattalikda chiqadi — faqat varaqning o'zi farq qiladi.
+ *
+ * `notebook` — maktab daftari beti (yo'l-yo'l va katak daftar, 170×205 mm):
+ * u A4 oq qog'ozdan sezilarli kichik, xuddi haqiqiy daftar kabi.
+ */
 export const PAGE_FORMAT_OPTIONS: { id: PageFormat; label: string; width: number; height: number }[] = [
+  { id: "notebook", label: "Daftar", width: 1004, height: 1211 },
   { id: "a4", label: "A4", width: 1240, height: 1754 },
   { id: "a5", label: "A5", width: 874, height: 1240 },
   { id: "square", label: "Kvadrat", width: 1240, height: 1240 },
@@ -141,8 +150,19 @@ export const STRIP_FORMAT: { id: PageFormat; label: string; width: number; heigh
 
 export function pageSizeFor(format: PageFormat) {
   if (format === STRIP_FORMAT.id) return { width: STRIP_FORMAT.width, height: STRIP_FORMAT.height };
-  const found = PAGE_FORMAT_OPTIONS.find((option) => option.id === format) ?? PAGE_FORMAT_OPTIONS[0];
+  const found =
+    PAGE_FORMAT_OPTIONS.find((option) => option.id === format) ??
+    PAGE_FORMAT_OPTIONS.find((option) => option.id === "a4") ??
+    PAGE_FORMAT_OPTIONS[0];
   return { width: found.width, height: found.height };
+}
+
+/**
+ * Qog'oz turiga mos varaq formati: yo'l-yo'l va katak — daftar beti
+ * (170×205 mm), toza oq qog'oz — A4 (210×297 mm).
+ */
+export function formatForPaper(paper: PaperType): PageFormat {
+  return paper === "plain" ? "a4" : "notebook";
 }
 
 export function inkHex(ink: InkColor) {

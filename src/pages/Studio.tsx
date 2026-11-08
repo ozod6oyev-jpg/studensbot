@@ -30,6 +30,7 @@ import {
   PAPER_OPTIONS,
   STYLE_RANGES,
   SUBJECT_PRESETS,
+  formatForPaper,
   shuffleHandwriting,
 } from "@/lib/handwriting/options";
 import { MATH_HELP, MATH_SNIPPETS, SAMPLE_LITERATURE, SAMPLE_MATH } from "@/lib/handwriting/samples";
@@ -142,7 +143,12 @@ export default function Studio() {
   }, [miniApp.active, botStyle]);
 
   const updateStyle = useCallback((patch: Partial<NotebookStyle>) => {
-    setStyle((prev) => ({ ...prev, ...patch }));
+    // Qog'oz almashsa varaq o'lchami ham unga mos keladi: daftar (yo'l-yo'l,
+    // katak) — 170×205 mm, toza oq qog'oz — A4. Formatni keyin qo'lda
+    // o'zgartirish mumkin.
+    const withFormat =
+      patch.paper && !patch.pageFormat ? { ...patch, pageFormat: formatForPaper(patch.paper) } : patch;
+    setStyle((prev) => ({ ...prev, ...withFormat }));
   }, []);
 
   const resetStyle = useCallback(() => setStyle(DEFAULT_STYLE), []);
@@ -213,7 +219,12 @@ export default function Studio() {
   const applyPreset = useCallback((presetId: "adabiyot" | "matematika") => {
     const preset = SUBJECT_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
-    setStyle((prev) => ({ ...prev, paper: preset.style.paper, font: preset.style.font }));
+    setStyle((prev) => ({
+      ...prev,
+      paper: preset.style.paper,
+      pageFormat: formatForPaper(preset.style.paper),
+      font: preset.style.font,
+    }));
   }, []);
 
   /**

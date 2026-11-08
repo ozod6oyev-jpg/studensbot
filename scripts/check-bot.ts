@@ -530,7 +530,8 @@ async function main(): Promise<void> {
     const firstPage = mock.photos[0];
     assert(firstPage.bytes.subarray(0, 8).equals(PNG_SIGNATURE), "yuborilgan fayl haqiqiy PNG");
     const size = pngSize(firstPage.bytes);
-    assert(size.width === 1240 && size.height === 1754, `varaq A4 o'lchamda (${size.width}x${size.height})`);
+    // Katak daftar beti — maktab daftari o'lchamida (170×205 mm), A4 emas.
+    assert(size.width === 1004 && size.height === 1211, `daftar beti daftar o'lchamida (${size.width}x${size.height})`);
     assert(firstPage.caption.includes("varaq"), `izohda varaq raqami bor: "${firstPage.caption.split("\n")[0]}"`);
     assert(firstPage.caption.includes("old tomoni"), "birinchi bet — old tomoni deb belgilandi");
     assert(
@@ -566,10 +567,11 @@ async function main(): Promise<void> {
     const beforeLong = mock.photos.length;
     const versoOf = (from: number): ReceivedPhoto | undefined =>
       mock.photos.slice(from).find((photo) => photo.caption.includes("orqa tomoni"));
-    // Diqqat: standart uslubda A4 betiga ~2000 belgi sig'adi, shuning uchun
-    // matn bir betga sig'masligi uchun ancha uzun yuboramiz (~3800 belgi).
+    // Diqqat: standart uslubda daftar betiga (170×205 mm) ~1350 belgi sig'adi,
+    // shuning uchun matn bir betga sig'maydigan, lekin ikki betga sig'adigan
+    // uzunlikda yuboriladi (~2050 belgi).
     send(
-      "Daftar varaqlari ketma-ket to'ladi. ".repeat(105) +
+      "Daftar varaqlari ketma-ket to'ladi. ".repeat(55) +
         "Har bir yangi betda chegara tomoni almashadi — xuddi haqiqiy daftardagidek.",
     );
     // Orqa tomon rasmi kelguncha kutamiz: uzun matn ikkinchi betga o'tadi.
@@ -616,7 +618,7 @@ async function main(): Promise<void> {
     console.log("\n=== 8-holat: qog'oz turi (3 xil) ===");
     send(BTN.paper);
     const paperMenuOf = (): ReceivedText | undefined =>
-      mock.texts.filter((entry) => entry.text.startsWith("📄 Qog'oz turi (A4)")).pop();
+      mock.texts.filter((entry) => entry.text.startsWith("📄 Qog'oz turi")).pop();
     await waitFor(() => Boolean(paperMenuOf()), 20000, "qog'oz menyusi");
     const paperMenu = paperMenuOf();
     const paperKeys = keyboardLabels(paperMenu?.markup ?? "");
