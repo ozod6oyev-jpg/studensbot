@@ -102,6 +102,11 @@ export interface MiniAppRequest {
   notebookId?: string;
   /** Studio tanlagan qator: 1 dan boshlab (bo'lmasa — oxirgi yozuv tagidan). */
   startLine?: number;
+  /**
+   * `false` — faqat daftarga saqlash («Daftarga saqlash» tugmasi): chatga
+   * hech narsa yuborilmaydi. Berilmasa — saqlanadi va chatga ham yuboriladi.
+   */
+  deliver?: boolean;
 }
 
 /**
@@ -528,6 +533,7 @@ export function createMiniAppHandler(
       from?: unknown;
       to?: unknown;
       sideIndexes?: unknown;
+      deliver?: unknown;
     };
     try {
       // Uslub so'rovida namuna suratlari keladi — chegara kattaroq.
@@ -746,6 +752,7 @@ export function createMiniAppHandler(
         style: payload.style,
         notebookId,
         startLine,
+        ...(payload.deliver === false ? { deliver: false } : {}),
       });
       if (result.error) {
         sendJson(response, 400, { ok: false, error: result.error, message: `⚠️ ${result.error}` }, cors);
@@ -763,7 +770,9 @@ export function createMiniAppHandler(
             result.mode === "notebook" && result.notebook
               ? result.line
                 ? `✅ «${result.notebook}» daftariga yozildi — ${(result.side ?? 0) + 1}-betning ${result.line}-qatoridan.`
-                : `✅ «${result.notebook}» daftariga yozildi — chatga yuborildi.`
+                : payload.deliver === false
+                  ? `💾 «${result.notebook}» daftariga saqlandi (chatga yuborilmadi).`
+                  : `✅ «${result.notebook}» daftariga yozildi — chatga yuborildi.`
               : result.pages > 1
                 ? `✅ ${result.pages} varaqa chatga yuborildi.`
                 : "✅ Varaqa chatga yuborildi.",

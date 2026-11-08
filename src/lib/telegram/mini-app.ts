@@ -176,6 +176,8 @@ export interface MiniAppSendPayload {
   notebookId?: string;
   /** Nechanchi qatordan yozish (1 dan boshlab). */
   startLine?: number;
+  /** `false` — faqat daftarga saqlash, chatga hech narsa yuborilmaydi. */
+  deliver?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -521,6 +523,7 @@ export async function sendToChat(payload: MiniAppSendPayload): Promise<MiniAppSe
         style: payload.style ?? {},
         ...(payload.notebookId ? { notebookId: payload.notebookId } : {}),
         ...(payload.startLine ? { startLine: payload.startLine } : {}),
+        ...(payload.deliver === false ? { deliver: false } : {}),
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });

@@ -1950,7 +1950,7 @@ async function sendMiniAppText(request: MiniAppRequest): Promise<MiniAppResult> 
       });
     }
 
-    const outcome = await writeToNotebook(chatId, request.text);
+    const outcome = await writeToNotebook(chatId, request.text, { quiet: request.deliver === false });
     if (!outcome.ok) {
       // Mini App «yozildi» deb yolg'on xabar ko'rsatmasin: sababini qaytaramiz.
       return { mode: "notebook", pages: 0, notebook: notebook.title, error: outcome.reason ?? "Daftarga yozilmadi." };
@@ -1965,6 +1965,12 @@ async function sendMiniAppText(request: MiniAppRequest): Promise<MiniAppResult> 
         ? { note: `Matnning ${outcome.leftover.length} belgisi sig'madi — chatdagi xabarga qarang.` }
         : {}),
     };
+  }
+
+  // Daftar tanlanmagan: «saqlash»ning joyi yo'q (varaqalar faqat chatga
+  // yuborilishi mumkin).
+  if (request.deliver === false) {
+    return { mode: "pages", pages: 0, notebook: null, error: "Saqlash uchun avval «Daftar» bo'limida daftar tanlang yoki yarating." };
   }
 
   const activeStyle = styleFor(chatId);
@@ -2353,20 +2359,30 @@ function writeStyle(chatId: number, notebook: Notebook, sideIndex: number): Note
  * saqlanadi: shunda bir xabar bir necha betga tushsa ham ↩️ uni butunlay
  * orqaga qaytaradi va xato bo'lsa daftar yarim yozilgan holda qolmaydi.
  */
-async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOutcome> {
+async function writeToNotebook(
+  chatId: number,
+  rawText: string,
+  options: { quiet?: boolean } = {},
+): Promise<WriteOutcome> {
+  // `quiet` — Mini App'dagi «Daftarga saqlash»: yozuv daftarga tushadi, lekin
+  // chatga hech narsa (bet rasmlari, izohlar) yuborilmaydi — natijani
+  // foydalanuvchi Mini App'ning o'zida ko'radi.
+  const quiet = options.quiet === true;
+  const say: typeof sendMessage = quiet ? async () => undefined : sendMessage;
+  const show: typeof sendSide = quiet ? async () => undefined : sendSide;
   const store = await books();
   const activeId = rawSettings(chatId).notebookId;
   const notebook = activeId ? store.get(activeId) : undefined;
 
   if (!notebook || notebook.chatId !== chatId) {
     await updateSettings(chatId, { notebookId: undefined });
-    await offerNotebooks(chatId);
+    if (!quiet) await offerNotebooks(chatId);
     return { ok: false, sides: [], leftover: rawText, reason: "Daftar tanlanmagan — avval daftarni tanlang." };
   }
 
   const body = rawText.trim().slice(0, MAX_CHARS);
   if (body.length === 0) {
-    await sendMessage(chatId, "Iltimos, matn yuboring — men uni daftarga yozib beraman. 📝", mainKeyboard());
+    await say(chatId, "Iltimos, matn yuboring — men uni daftarga yozib beraman. 📝", mainKeyboard());
     return { ok: false, sides: [], leftover: "", reason: "Matn bo'sh." };
   }
   const cutNote = rawText.trim().length > MAX_CHARS ? rawText.trim().slice(MAX_CHARS) : "";
@@ -2375,7 +2391,7 @@ async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOu
   // aynan shu betning shu qatoridan boshlab yoziladi.
   const flow = rawSettings(chatId).writeFlow;
   if (flow?.stage === "ready" && flow.notebookId === notebook.id) {
-    return writeAtFlow(chatId, notebook, body, flow);
+    return writeAtFlow(chatId, notebook, body, flow, options);
   }
   // Joy tanlash hali tugallanmagan bo'lsa ham matn yuborilishi mumkin: bunday
   // holda odatdagi tartibda (oxirgi betdan davom etib) yozamiz va eskirgan
@@ -2417,7 +2433,7 @@ async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOu
 
   if (changes.size === 0) {
     const full = index >= capacity;
-    await sendMessage(
+    await say(
       chatId,
       full
         ? `📕 «${notebook.title}» daftari to'ldi — matn sig'madi. ➕ Yangi daftar yaratib, davom ettiring.`
@@ -2432,17 +2448,17 @@ async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOu
     .sort((a, b) => a[0] - b[0])
     .map(([at, text]) => ({ index: at, text, style: sideSnapshot(writeStyle(chatId, notebook, at)) }));
   if (!(await store.applySides(notebook.id, list, "yozuv"))) {
-    await sendMessage(chatId, "Daftarga yozib bo'lmadi. Keyinroq urinib ko'ring. 🙏", mainKeyboard());
+    await say(chatId, "Daftarga yozib bo'lmadi. Keyinroq urinib ko'ring. 🙏", mainKeyboard());
     return { ok: false, sides: [], leftover: body, reason: "Daftarga yozib bo'lmadi." };
   }
 
   const updated = store.get(notebook.id) as Notebook;
-  for (const change of list) await sendSide(chatId, updated, change.index);
+  for (const change of list) await show(chatId, updated, change.index);
 
   const leftover = `${remaining}${cutNote ? ` ${cutNote}` : ""}`.trim();
   if (leftover.length > 0) {
     const full = store.usedSides(updated) >= capacity;
-    await sendMessage(
+    await say(
       chatId,
       full
         ? `📕 Daftar to'ldi — matnning oxirgi qismi sig'madi (${leftover.length} belgi). ➕ Yangi daftar yaratib, qolganini yuboring.`
@@ -2461,7 +2477,16 @@ async function writeToNotebook(chatId: number, rawText: string): Promise<WriteOu
  * keyingi betda yozuv bo'lsa, matn uning oxiriga qo'shilib, o'qish tartibi
  * buzilardi — bunday holda qolgan qism yozilmaydi va bu ochiq aytiladi.
  */
-async function writeAtFlow(chatId: number, notebook: Notebook, text: string, flow: WriteFlow): Promise<WriteOutcome> {
+async function writeAtFlow(
+  chatId: number,
+  notebook: Notebook,
+  text: string,
+  flow: WriteFlow,
+  options: { quiet?: boolean } = {},
+): Promise<WriteOutcome> {
+  const quiet = options.quiet === true;
+  const say: typeof sendMessage = quiet ? async () => undefined : sendMessage;
+  const show: typeof sendSide = quiet ? async () => undefined : sendSide;
   const store = await books();
   const capacity = store.capacity(notebook);
   const used = store.usedSides(notebook);
@@ -2481,7 +2506,7 @@ async function writeAtFlow(chatId: number, notebook: Notebook, text: string, flo
 
   const failed = async (reason: string): Promise<WriteOutcome> => {
     await updateSettings(chatId, { writeFlow: { ...flow, stage: "position" } });
-    await sendMessage(
+    await say(
       chatId,
       [
         `⚠️ ${reason}`,
@@ -2528,11 +2553,11 @@ async function writeAtFlow(chatId: number, notebook: Notebook, text: string, flo
   await updateSettings(chatId, { notebookId: notebook.id, writeFlow: undefined, lineButtons: undefined });
   const updated = store.get(notebook.id) as Notebook;
 
-  for (const change of changes) await sendSide(chatId, updated, change.index);
+  for (const change of changes) await show(chatId, updated, change.index);
 
   const measure = await measureText(style, updated.sides[sideIndex]?.text ?? "");
   const touched = changes.map((change) => change.index + 1);
-  await sendMessage(
+  await say(
     chatId,
     [
       `✅ «${updated.title}» daftariga yozildi.`,

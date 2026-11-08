@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  Save,
   ChevronLeft,
   ChevronRight,
   Eraser,
@@ -197,6 +198,8 @@ export const MiniAppStudio = memo(function MiniAppStudio({
   const [overlayScale, setOverlayScale] = useState<number | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [activePage, setActivePage] = useState(0);
+  /** Qaysi tugma bosildi: «Daftarga saqlash» yoki «Chatga yuborish». */
+  const [sendKind, setSendKind] = useState<"save" | "send">("send");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const state = miniApp.state.state;
@@ -931,11 +934,43 @@ export const MiniAppStudio = memo(function MiniAppStudio({
               {activeNotebook ? `${activeNotebook.title} · ${activeNotebook.usedSides}/${activeNotebook.capacity} bet` : "Daftar tanlanmagan"}
             </p>
           </div>
+          {/* Daftarga saqlash: yozuv daftarga tushadi, chatga hech narsa
+              yuborilmaydi. Saqlangach matn maydoni tozalanadi — bir xil matn
+              ikki marta saqlanib qolmasin, natija esa daftarning o'zida ko'rinadi. */}
+          <Button
+            variant="outline"
+            className="h-11 shrink-0 px-3"
+            title="Daftarga saqlash (chatga yubormasdan)"
+            onClick={() => {
+              setNotice(null);
+              setSendKind("save");
+              void miniApp
+                .sendToChat({
+                  text,
+                  style,
+                  notebookId: activeNotebook?.id ?? undefined,
+                  startLine: startLine ?? undefined,
+                  deliver: false,
+                })
+                .then((result) => {
+                  if (result.ok) onText("");
+                });
+            }}
+            disabled={sending || trimmedLength === 0 || overLimit || !activeNotebook}
+          >
+            {sending && sendKind === "save" ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Save className="h-4 w-4" />
+            )}
+            {sending && sendKind === "save" ? "Saqlanmoqda…" : "Saqlash"}
+          </Button>
           <Button
             variant="marker"
             className="h-11 shrink-0 px-4"
             onClick={() => {
               setNotice(null);
+              setSendKind("send");
               void miniApp.sendToChat({
                 text,
                 style,
@@ -945,12 +980,12 @@ export const MiniAppStudio = memo(function MiniAppStudio({
             }}
             disabled={sending || trimmedLength === 0 || overLimit}
           >
-            {sending ? (
+            {sending && sendKind === "send" ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <Send className="h-4 w-4" />
             )}
-            {sending ? "Yuborilmoqda…" : "Chatga yuborish"}
+            {sending && sendKind === "send" ? "Yuborilmoqda…" : "Chatga yuborish"}
           </Button>
         </div>
       </footer>
