@@ -16,6 +16,13 @@ export interface PaperLayout {
    */
   marginOnRight?: boolean;
   marginLine: boolean;
+  /**
+   * Katak to'rining boshlanish nuqtasi: chiziqlar shu nuqtadan har `cell`
+   * pikselda o'tadi. Yozuv kataklarga tushishi uchun x — matn boshlanadigan
+   * chet, y — birinchi qatorning asosiy chizig'i.
+   */
+  gridX?: number;
+  gridY?: number;
 }
 
 /**
@@ -29,7 +36,15 @@ const MARGIN_RGB = [214, 85, 106];
 
 /** Katak daftar uchun hujayra o'lchami. */
 export function gridCell(style: NotebookStyle): number {
-  return Math.max(18, Math.round(style.fontSize * 0.88));
+  // Katak — qatorlar oralig'ining yarmi: har yozuv qatori ikki katak bo'ladi
+  // va asosiy chiziq doim katak chizig'iga tushadi (maktabdagidek).
+  return Math.max(10, style.lineGap / 2);
+}
+
+/** `value` to'r chizig'iga (`origin + n·cell`) yarim pikseldan yaqinmi. */
+function onGrid(value: number, origin: number, cell: number): boolean {
+  const offset = (((value - origin) % cell) + cell) % cell;
+  return offset < 0.5 || cell - offset < 0.5;
 }
 
 /**
@@ -47,7 +62,7 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
   const marginLine = layout.marginLine && style.paper !== "plain";
 
   for (let y = 0; y < height; y += 1) {
-    const gridRow = style.paper === "grid" && y % cell === 0;
+    const gridRow = style.paper === "grid" && onGrid(y, layout.gridY ?? 0, cell);
     const ruleDistance = style.paper === "lined" ? lineRuleDistance(y, layout) : 2;
 
     for (let x = 0; x < width; x += 1) {
@@ -66,7 +81,7 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
         b = b * (1 - strength) + RULE_RGB[2] * strength;
       }
 
-      if (gridRow || (style.paper === "grid" && x % cell === 0)) {
+      if (gridRow || (style.paper === "grid" && onGrid(x, layout.gridX ?? 0, cell))) {
         const strength = 0.42;
         r = r * (1 - strength) + GRID_RGB[0] * strength;
         g = g * (1 - strength) + GRID_RGB[1] * strength;

@@ -3,7 +3,7 @@ import { parseMathAtom, parseScript, wrapScript, type MathContext, type MathFont
 import { pageSizeFor } from "./options";
 import { hasSymbol, symbolAdvance } from "./pen";
 import { handIndex, layoutJoinedWord } from "./joins";
-import type { PaperLayout } from "./paper";
+import { gridCell, type PaperLayout } from "./paper";
 import type { Atom, NotebookStyle } from "./types";
 
 export interface PlacedAtom {
@@ -75,10 +75,78 @@ interface BuildContext {
   warnings: Set<string>;
   math: MathContext;
   spaceAtoms: WeakSet<Atom>;
+  /** Oddiy so'z atomlari (katak daftarda bo'shliqni aniqlash uchun). */
+  textAtoms: WeakSet<Atom>;
+  /** Verguldan keyingi bo'shliqlar. */
+  commaSpaces: WeakSet<Atom>;
   /** Shaxsiy uslub: harf kengligi cho'zilishi (1 — o'zgarmagan). */
   stretch: number;
   /** Shaxsiy uslub: harflar orasidagi masofa ko'paytiruvchisi. */
   tracking: number;
+  /** Katak daftarda katak o'lchami (piksel), boshqa qog'ozda 0. */
+  cell: number;
+}
+
+/**
+ * Katak daftarda har biri o'z katagiga yoziladigan bo'lak: raqamlar, amallar
+ * va qisqa ifodalar (`5x`, `2a`, `x`) — daftarda har belgi alohida katakka
+ * yoziladi. Oddiy so'zlar (`Javob`, `misol`) esa tabiiy yoziladi.
+ */
+const CELL_CHARS = /^[0-9a-zA-Z+\-−=×·:÷.,()<>%≤≥≠]+$/;
+function isCellToken(word: string): boolean {
+  if (!CELL_CHARS.test(word)) return false;
+  // Ichida so'z bor («5-misol», «Javob:») — oddiy matn, harflar sochilmaydi.
+  if (/[a-zA-Z]{2,}/.test(word)) return false;
+  if (/[0-9+\-−=×·:÷<>%≤≥≠()]/.test(word)) return true;
+  return [...word.replace(/[.,]/g, "")].length <= 1;
+}
+
+/**
+ * Katak daftar: atom kengligi katakka karrali qilinadi (keyingi so'z/formula
+ * katak chegarasidan boshlanadi), bo'shliq esa bitta katak.
+ */
+function snapToCells(atoms: Atom[], ctx: BuildContext, kinds: ("text" | "math" | "space")[], commaBefore: boolean[]): Atom[] {
+  const cell = ctx.cell;
+  return atoms.map((atom, index) => {
+    if (isSpaceAtom(atom, ctx)) {
+      // Raqam/formula bo'laklari orasidagi bo'shliq katak egallamaydi
+      // (daftarda «125+37=162» ketma-ket kataklarga yoziladi); so'zlar orasida
+      // va verguldan keyin — bitta katak.
+      const prev = kinds[index - 1];
+      const next = kinds[index + 1];
+      const empty = prev === "math" && next === "math" && !commaBefore[index];
+      const space: Atom = { ...atom, width: empty ? 0 : cell };
+      ctx.spaceAtoms.add(space);
+      return space;
+    }
+    const cells = Math.max(1, Math.ceil(atom.width / cell - 0.12));
+    return { ...atom, width: cells * cell };
+  });
+}
+
+/** Raqamlar va amallar: har bir belgi o'z katagining o'rtasida. */
+function cellWordAtom(word: string, ctx: BuildContext): Atom | null {
+  const parts: { resolved: ResolvedChar; x: number }[] = [];
+  let index = 0;
+  for (const ch of word) {
+    const resolved = resolveChar(ch, ctx);
+    if (!resolved) continue;
+    const advance = advanceOf(resolved, ctx);
+    parts.push({ resolved, x: index * ctx.cell + Math.max(0, (ctx.cell - advance) / 2) });
+    index += 1;
+  }
+  if (parts.length === 0) return null;
+  return {
+    width: index * ctx.cell,
+    ascent: 0.74 * ctx.size,
+    descent: 0.26 * ctx.size,
+    render(sink, x, baseline, alpha) {
+      for (const part of parts) {
+        if (part.resolved.kind === "symbol") sink.symbol(part.resolved.ch, x + part.x, baseline, ctx.size, alpha);
+        else sink.glyph(part.resolved.ch, x + part.x, baseline, ctx.size, alpha);
+      }
+    },
+  };
 }
 
 function fontFor(ch: string, ctx: BuildContext): HandwritingFont | undefined {
@@ -135,6 +203,7 @@ function isSpaceAtom(atom: Atom, ctx: BuildContext): boolean {
 
 /** So'zni bitta atomga aylantiradi: kerning, ikkilamchi shrift, matematik belgi. */
 function makeWordAtom(word: string, ctx: BuildContext): Atom | null {
+  if (ctx.cell > 0 && isCellToken(word)) return cellWordAtom(word, ctx);
   // Qo'lyozma namunasidan yasalgan shrift: harflar so'z ichida ulab yoziladi.
   const index = handIndex(ctx.primary);
   if (index) {
@@ -202,17 +271,24 @@ function buildAtoms(paragraph: string, ctx: BuildContext): Atom[] {
   const atoms: Atom[] = [];
   let word = "";
 
+  let lastWord = "";
   const flushWord = () => {
     if (!word) return;
     const atom = makeWordAtom(word, ctx);
-    if (atom) atoms.push(atom);
+    if (atom) {
+      atoms.push(atom);
+      if (!isCellToken(word)) ctx.textAtoms.add(atom);
+    }
+    lastWord = word;
     word = "";
   };
 
   const pushSpace = () => {
     const last = atoms[atoms.length - 1];
     if (!last || isSpaceAtom(last, ctx)) return;
-    atoms.push(makeSpaceAtom(ctx));
+    const space = makeSpaceAtom(ctx);
+    if (/[,;]$/.test(lastWord)) ctx.commaSpaces.add(space);
+    atoms.push(space);
   };
 
   let i = 0;
@@ -364,8 +440,11 @@ export function layoutText(options: LayoutOptions): LayoutResult {
     warnings,
     math: { font: mathFont, warnings },
     spaceAtoms: new WeakSet(),
+    textAtoms: new WeakSet(),
+    commaSpaces: new WeakSet(),
     stretch: style.personal?.stretch ?? 1,
     tracking: style.personal?.tracking ?? 1,
+    cell: style.paper === "grid" ? gridCell(style) : 0,
   };
 
   const normalized = options.text
@@ -382,7 +461,16 @@ export function layoutText(options: LayoutOptions): LayoutResult {
       allLines.push({ atoms: [], words: 0 });
       continue;
     }
-    const atoms = buildAtoms(paragraph, buildCtx);
+    const built = buildAtoms(paragraph, buildCtx);
+    const atoms =
+      buildCtx.cell > 0
+        ? snapToCells(
+            built,
+            buildCtx,
+            built.map((atom) => (isSpaceAtom(atom, buildCtx) ? "space" : buildCtx.textAtoms.has(atom) ? "text" : "math")),
+            built.map((atom) => buildCtx.commaSpaces.has(atom)),
+          )
+        : built;
     const lines = wrapAtoms(atoms, maxWidth, buildCtx);
     if (lines.length === 0) allLines.push({ atoms: [], words: 0 });
     else allLines.push(...lines);
@@ -404,6 +492,7 @@ export function layoutText(options: LayoutOptions): LayoutResult {
     lineGap,
     marginLeft,
     marginLine: style.marginLine,
+    gridY: ruleTop + lineGap - Math.round(3 * k),
   };
 
   return {

@@ -777,6 +777,59 @@ async function verifyPagesIndependent(): Promise<void> {
   );
 }
 
+/**
+ * Professional matematika (LaTeX): limit, integral, yig'indi, matritsa,
+ * determinant, sistema, birikma, kesma, vektor, funksiyalar, fizika birliklari.
+ * Har biri taniladi (ogohlantirishsiz) va kutilgan shaklda joylashadi.
+ */
+async function verifyLatexMath(): Promise<void> {
+  console.log("\n=== Matematika: LaTeX buyruqlari ===");
+  const fonts = await loadFonts();
+  const primary = parseFont(FALLBACK_FONT_ID, fonts[FALLBACK_FONT_ID]);
+  const style = { ...DEFAULT_STYLE, mathMode: true, paper: "lined" as const };
+  const lineOf = (text: string) => layoutText({ text, style, primary }).lines[0];
+  const height = (text: string) => {
+    const atoms = lineOf(text)?.atoms ?? [];
+    return {
+      ascent: Math.max(0, ...atoms.map((placed) => placed.atom.ascent)),
+      descent: Math.max(0, ...atoms.map((placed) => placed.atom.descent)),
+    };
+  };
+  const cases: [string, string][] = [
+    ["\\lim_{x \\to 0} \\frac{\\sin x}{x} = 1", "limit"],
+    ["\\int_0^1 x^2 \\, dx", "integral"],
+    ["\\sum_{i=1}^{n} i", "yig'indi"],
+    ["\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}", "matritsa"],
+    ["\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}", "determinant"],
+    ["\\begin{cases} x + y = 5 \\\\ x - y = 1 \\end{cases}", "sistema"],
+    ["\\binom{n}{k} = C_n^k", "birikma"],
+    ["\\overline{AB} \\vec{F} \\hat{a}", "kesma va vektor"],
+    ["\\log_2 8 + \\sin^2 x + \\tg x", "funksiyalar"],
+    ["\\SI{9,8}{m/s^2} \\si{kg.m/s^2}", "fizika birliklari"],
+    ["\\left( \\frac{a}{b} \\right)^2", "moslashuvchan qavs"],
+  ];
+  for (const [text, name] of cases) {
+    const result = layoutText({ text, style, primary });
+    assert(result.warnings.length === 0, `${name}: tanildi (${result.warnings.join("; ") || "ogohlantirish yo'q"})`);
+  }
+  const plain = height("x");
+  const lim = height("\\lim_{x \\to 0} x");
+  assert(lim.descent > plain.descent * 1.6, `limit: «x→0» lim ostida (pastki chuqurlik ${lim.descent.toFixed(0)} > ${plain.descent.toFixed(0)})`);
+  const sum = height("\\sum_{i=1}^{n} i");
+  assert(sum.ascent > plain.ascent * 1.4 && sum.descent > plain.descent * 1.4, "yig'indi: chegaralar belgining ustida va ostida");
+  const matrix = height("\\begin{pmatrix} 1 \\\\ 2 \\\\ 3 \\end{pmatrix}");
+  assert(matrix.ascent + matrix.descent > (plain.ascent + plain.descent) * 2.2, "matritsa: uch qator ustma-ust");
+
+  console.log("\n=== Katak daftar: raqamlar kataklarga ===");
+  const grid = { ...style, paper: "grid" as const };
+  const layout = layoutText({ text: "125 + 37 = 162", style: grid, primary });
+  const cell = grid.lineGap / 2;
+  const xs = layout.lines[0].atoms.filter((placed) => placed.atom.width > 0).map((placed) => placed.x);
+  assert(xs.every((x) => Math.abs(x / cell - Math.round(x / cell)) < 0.01), `har bo'lak katak chegarasidan boshlanadi (${xs.map((x) => (x / cell).toFixed(1)).join(", ")})`);
+  const total = layout.lines[0].atoms.reduce((sum, placed) => sum + placed.atom.width, 0);
+  assert(Math.round(total / cell) === 10, `«125+37=162» (10 belgi) ketma-ket 10 katakni egallaydi (${(total / cell).toFixed(1)})`);
+}
+
 async function main(): Promise<void> {
   await mkdir(OUT_DIR, { recursive: true });
 
@@ -793,6 +846,7 @@ async function main(): Promise<void> {
   await verifyPagination();
   await verifySkipLines();
   await verifyPagesIndependent();
+  await verifyLatexMath();
   verifyLineRows();
 
   console.log(`\nNatijalar: ${OUT_DIR}`);

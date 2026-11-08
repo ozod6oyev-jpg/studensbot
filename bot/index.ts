@@ -494,12 +494,14 @@ function helpText(): string {
     "Yozgan matningiz varaq-tomonga ketma-ket tushadi: old tomonda chegara chapda,",
     "orqa tomonda — o'ngda.",
     "",
-    "Matematika yozuvi:",
-    "• daraja: x^2, x^{10}",
-    "• indeks: a_1, a_{n+1}",
-    "• kasr: \\frac{a}{b} yoki $a/b$",
-    "• ildiz: \\sqrt{x} yoki √x",
-    "• belgilar: × ÷ ± ≤ ≥ ≠ ∞ π ∑ ∫ √ ° ∠ ⊥ ∈ ∪ ∩",
+    "Matematika va fizika (LaTeX):",
+    "• daraja/indeks: x^2, a_{n+1}, C_n^k • kasr: \\frac{a}{b} • ildiz: \\sqrt[3]{x}",
+    "• limit: \\lim_{x \\to 0} • integral: \\int_0^1 x\\,dx • yig'indi: \\sum_{i=1}^{n}",
+    "• matritsa: \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} (vmatrix — determinant)",
+    "• sistema: \\begin{cases} x+y=5 \\\\ x-y=1 \\end{cases} • birikma: \\binom{n}{k}",
+    "• kesma: \\overline{AB} • vektor: \\vec{F} • funksiyalar: \\sin \\cos \\tg \\log_2 \\ln",
+    "• fizika birliklari: \\SI{9,8}{m/s^2} — birlik kasr qilib yoziladi",
+    "• qavslar: \\left( \\frac{a}{b} \\right)^2 • katak daftarda raqamlar kataklarga tushadi",
   ].join("\n");
 }
 

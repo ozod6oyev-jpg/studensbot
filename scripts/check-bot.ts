@@ -390,7 +390,7 @@ async function main(): Promise<void> {
     await waitFor(() => mock.texts.length > helpBefore, 15000, "yordam matni");
     const helpReply = mock.texts[mock.texts.length - 1];
     assert(
-      helpReply.text.includes("Matematika yozuvi") && helpReply.text.includes("Daftarlar:"),
+      helpReply.text.includes("Matematika va fizika (LaTeX)") && helpReply.text.includes("\\lim_") && helpReply.text.includes("Daftarlar:"),
       "yordam tugmasi qo'llanmani ko'rsatdi",
     );
     assert(
@@ -568,11 +568,11 @@ async function main(): Promise<void> {
     const beforeLong = mock.photos.length;
     const versoOf = (from: number): ReceivedPhoto | undefined =>
       mock.photos.slice(from).find((photo) => photo.caption.includes("orqa tomoni"));
-    // Diqqat: standart uslubda daftar betiga (170×205 mm) ~1350 belgi sig'adi,
-    // shuning uchun matn bir betga sig'maydigan, lekin ikki betga sig'adigan
-    // uzunlikda yuboriladi (~2050 belgi).
+    // Diqqat: katak daftar betiga (170×205 mm, so'zlar orasi bir katak) ~1130
+    // belgi sig'adi, shuning uchun matn bir betga sig'maydigan, lekin ikki betga
+    // sig'adigan uzunlikda yuboriladi (~1700 belgi).
     send(
-      "Daftar varaqlari ketma-ket to'ladi. ".repeat(55) +
+      "Daftar varaqlari ketma-ket to'ladi. ".repeat(45) +
         "Har bir yangi betda chegara tomoni almashadi — xuddi haqiqiy daftardagidek.",
     );
     // Orqa tomon rasmi kelguncha kutamiz: uzun matn ikkinchi betga o'tadi.

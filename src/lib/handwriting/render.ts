@@ -69,7 +69,10 @@ async function renderPage(
   // o'ng tomonda bo'ladi va matn chap chetdan boshlanadi.
   const verso = style.startSide === "verso" ? index % 2 === 0 : index % 2 === 1;
   const textLeft = verso ? layout.versoTextLeft : layout.textLeft;
-  const pagePaper = verso ? { ...layout.paper, marginOnRight: true } : layout.paper;
+  // Katak to'ri shu betdagi matn boshiga moslanadi (raqamlar kataklarga tushadi).
+  const pagePaper = verso
+    ? { ...layout.paper, marginOnRight: true, gridX: textLeft }
+    : { ...layout.paper, gridX: textLeft };
   const rng = createRng(style.seed * 2654435761 + index * 40503);
   const groups: Group[] = [];
   const lineState = { slope: 0, offset: 0 };
