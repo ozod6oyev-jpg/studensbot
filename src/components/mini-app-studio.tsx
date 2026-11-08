@@ -284,9 +284,19 @@ export const MiniAppStudio = memo(function MiniAppStudio({
   };
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-paper">
+    // Ilova qobig'i Telegram bergan **ko'rinadigan** balandlikka teng
+    // (`--tg-viewport-height`, Telegram SDK o'zi yangilab turadi). Avval
+    // sahifa butun WebView balandligida edi va pastki panel `sticky bottom-0`
+    // bilan uning tagiga yopishardi — Mini App yarim ochilganda yoki klaviatura
+    // chiqqanda WebView'ning pastki qismi ekrandan tashqarida qolib, panel
+    // (bo'limlar va «Chatga yuborish») ko'rinmay qolardi. Endi sarlavha va
+    // panel joyida turadi, o'rtadagi qism esa o'z ichida aylantiriladi.
+    <div
+      className="flex w-full flex-col overflow-hidden bg-paper"
+      style={{ height: "var(--tg-viewport-height, 100dvh)" }}
+    >
       {/* Yuqori satr: qaysi daftar, qancha bet band — va tez amallar. */}
-      <header className="sticky top-0 z-30 border-b border-paper-edge/80 bg-paper/92 backdrop-blur-md">
+      <header className="relative z-30 shrink-0 border-b border-paper-edge/80 bg-paper/92 backdrop-blur-md">
         <div className="flex items-center gap-2 px-3 py-2.5">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink text-paper shadow-note">
             <PenLine className="h-4 w-4" />
@@ -414,6 +424,7 @@ export const MiniAppStudio = memo(function MiniAppStudio({
         )}
       </header>
 
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       {/* Natija sahnasi: chizilgan varaqa, varaqalar ro'yxati va kattalashtirish. */}
       <section className="px-3 pt-3">
         <div className="rounded-2xl border border-paper-edge bg-paper-deep/60 p-2.5 shadow-paper">
@@ -862,9 +873,10 @@ export const MiniAppStudio = memo(function MiniAppStudio({
           </>
         )}
       </main>
+      </div>
 
-      {/* Pastdagi yopishib turadigan bo'limlar va yuborish tugmasi. */}
-      <footer className="sticky bottom-0 z-30 border-t border-paper-edge/80 bg-paper/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md">
+      {/* Pastki bo'limlar va yuborish tugmasi — doim ko'rinadigan maydon tagida. */}
+      <footer className="relative z-30 shrink-0 border-t border-paper-edge/80 bg-paper/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md">
         {miniApp.send.status !== "idle" && miniApp.send.message && (
           <p
             className={cn(

@@ -18,27 +18,14 @@ export interface PaperLayout {
   marginLine: boolean;
 }
 
-const PAPER_BASE = [251, 247, 238];
+/**
+ * Qog'oz rangi — oppoq. Daftar ham, toza varaq ham oq bo'ladi: avvalgi
+ * krem (sarg'ish) rang va chetlardagi qorayish qog'ozni eski/kir ko'rsatardi.
+ */
+const PAPER_BASE = [255, 255, 255];
 const RULE_RGB = [152, 170, 200];
 const GRID_RGB = [156, 180, 204];
 const MARGIN_RGB = [214, 85, 106];
-
-/** Arzon "shovqin" — qog'oz tolasini taqlid qiladi. */
-function noise(x: number, y: number): number {
-  let n = (x * 374761393 + y * 668265263) | 0;
-  n = (n ^ (n >>> 13)) * 1274126177;
-  return ((n ^ (n >>> 16)) >>> 0) % 1000;
-}
-
-/**
- * Qog'oz tolasining donadorligi. Donalar 4x4 bloklarga birlashtirilgan —
- * ko'zga tabiiy ko'rinadi, PNG esa ancha yaxshi siqiladi.
- */
-function grain(x: number, y: number): number {
-  const coarse = (noise(x >> 2, y >> 2) - 500) / 500;
-  const fine = (noise(x + 7919, y + 104729) - 500) / 500;
-  return coarse * 0.72 + fine * 0.28;
-}
 
 function blend(out: Uint8ClampedArray, index: number, rgb: number[], alpha: number) {
   const inv = 1 - alpha;
@@ -64,27 +51,28 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
   const mirrored = layout.marginOnRight === true;
   const marginX = mirrored ? width - 1 - layout.marginLeft : layout.marginLeft;
 
+  // Toza varaq — alohida oq qog'oz: unda daftar muqovasi (qirra soyasi) ham,
+  // qizil chegara ham bo'lmaydi.
+  const bound = style.paper !== "plain";
+  const marginLine = layout.marginLine && bound;
+
   for (let y = 0; y < height; y += 1) {
-    // Qog'oz rangi: mayin tebranish + chetlarda sal to'qlik (yorug'lik ta'siri).
-    const edgeY = Math.min(y, height - 1 - y) / (height * 0.5);
-    const shade = 1 - Math.min(1, edgeY * 1.6) * 0.035;
 
     const gridRow = style.paper === "grid" && y % cell === 0;
     const ruleDistance = style.paper === "lined" ? lineRuleDistance(y, layout) : 2;
 
     for (let x = 0; x < width; x += 1) {
       const index = (y * width + x) * 4;
-      const fiber = 1 + grain(x, y) * 0.01;
 
-      // Varaqaning muqova tomonidagi mayin soyali qirra (verso varaqada — o'ngda).
+      // Daftar betida muqova tomonida juda mayin kulrang soya (verso — o'ngda);
+      // qolgan hamma joy oppoq.
       const spineDistance = mirrored ? width - 1 - x : x;
-      const spine = spineDistance < spineWidth ? Math.pow(1 - spineDistance / spineWidth, 1.8) : 0;
-      const edgeX = Math.min(x, width - 1 - x) / (width * 0.5);
-      const vignette = 1 - Math.min(1, edgeX * 1.8) * 0.03 - spine * 0.03;
+      const spine = bound && spineDistance < spineWidth ? Math.pow(1 - spineDistance / spineWidth, 1.8) : 0;
+      const tone = 1 - spine * 0.03;
 
-      let r = PAPER_BASE[0] * shade * fiber * vignette;
-      let g = PAPER_BASE[1] * shade * fiber * vignette;
-      let b = PAPER_BASE[2] * shade * fiber * vignette;
+      let r = PAPER_BASE[0] * tone;
+      let g = PAPER_BASE[1] * tone;
+      let b = PAPER_BASE[2] * tone;
 
       if (ruleDistance < 1) {
         const strength = Math.min(1, (1 - ruleDistance) * 0.6) * 0.72;
@@ -100,7 +88,7 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
         b = b * (1 - strength) + GRID_RGB[2] * strength;
       }
 
-      if (layout.marginLine && Math.abs(x - marginX) < 1.2) {
+      if (marginLine && Math.abs(x - marginX) < 1.2) {
         const strength = 0.62 * (1 - Math.abs(x - marginX) / 1.2);
         r = r * (1 - strength) + MARGIN_RGB[0] * strength;
         g = g * (1 - strength) + MARGIN_RGB[1] * strength;
@@ -114,15 +102,16 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
     }
   }
 
-  // Muqova tomonidagi qirra soyasi — yumshoq, kuchli emas.
+  // Muqova tomonidagi qirra soyasi — yumshoq, neytral kulrang (faqat daftarda).
   // Verso varaqada u o'ng tomonda bo'ladi (x koordinatasi oynaga aks etadi).
+  if (!bound) return;
   const spineEdge = Math.round(width * 0.016);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < spineEdge; x += 1) {
       const targetX = mirrored ? width - 1 - x : x;
       const index = (y * width + targetX) * 4;
-      const strength = 0.34 * Math.pow(1 - x / spineEdge, 2.2);
-      blend(out, index, [120, 106, 84], strength);
+      const strength = 0.18 * Math.pow(1 - x / spineEdge, 2.2);
+      blend(out, index, [150, 150, 150], strength);
     }
   }
 }

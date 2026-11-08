@@ -70,6 +70,8 @@ export interface TelegramWebApp {
   isExpanded?: boolean;
   ready(): void;
   expand(): void;
+  /** Vertikal surish bilan yopishni o'chiradi (Bot API 7.7+). */
+  disableVerticalSwipes?(): void;
   close(): void;
   openLink?(url: string): void;
   showAlert?(message: string, callback?: () => void): void;

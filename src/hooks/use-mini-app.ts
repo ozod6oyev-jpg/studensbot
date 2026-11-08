@@ -96,6 +96,9 @@ export function useMiniApp() {
     try {
       app.ready();
       app.expand();
+      // Ichki ro'yxatni pastga aylantirish Mini App'ni yopib/yig'ib
+      // yubormasin (Bot API 7.7+; eski versiyalarda metod yo'q).
+      app.disableVerticalSwipes?.();
       const background = app.themeParams?.bg_color;
       const header = app.themeParams?.header_bg_color ?? background;
       if (header) app.setHeaderColor?.(header);

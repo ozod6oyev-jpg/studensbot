@@ -69,7 +69,7 @@
 @layer components {
   /* Yo'l-yo'l (chiziqli) daftar varaqasi */
   .paper-lined {
-    background-color: #fbf7ee;
+    background-color: #ffffff;
     background-image: repeating-linear-gradient(
       to bottom,
       transparent 0,
@@ -81,7 +81,7 @@
 
   /* Katak daftar varaqasi */
   .paper-grid {
-    background-color: #fbf7ee;
+    background-color: #ffffff;
     background-image:
       linear-gradient(to right, rgba(124, 141, 176, 0.35) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(124, 141, 176, 0.35) 1px, transparent 1px);
