@@ -32,6 +32,7 @@ export const INK_OPTIONS: { id: InkColor; label: string; hex: string }[] = [
 /* ------------------------------------------------------------------ */
 
 export const FONT_CATEGORIES: { id: FontCategory; label: string; hint: string }[] = [
+  { id: "ozbek", label: "O'zbek qo'l yozuvi", hint: "O'quvchilarning haqiqiy qo'l yozuvidan yasalgan — oʻ, gʻ bilan" },
   { id: "erkin", label: "Erkin qo'lyozma", hint: "Tez, bemalol yozilgan — kundalik daftar uslubi" },
   { id: "ozoda", label: "Ozoda yozuv", hint: "Tekis va o'qishga qulay — nazorat ishi, diktant" },
   { id: "bosma", label: "Bosma (pechat) uslub", hint: "Harflar alohida-alohida — kichik sinflar uchun" },

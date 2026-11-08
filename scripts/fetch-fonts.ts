@@ -18,7 +18,23 @@ const FONT_DIR = new URL("../src/assets/fonts/", import.meta.url);
 const LICENSE_DIR = new URL("../src/assets/fonts/licenses/", import.meta.url);
 const MANIFEST = new URL("../src/lib/handwriting/fonts.generated.ts", import.meta.url);
 
-type Category = "erkin" | "ozoda" | "bosma" | "kursiv" | "brus" | "bolalar";
+type Category = "ozbek" | "erkin" | "ozoda" | "bosma" | "kursiv" | "brus" | "bolalar";
+
+/** Hamma toifalar (manifestdagi `FontCategory` turi doim to'liq bo'lsin). */
+const CATEGORIES: Category[] = ["ozbek", "erkin", "ozoda", "bosma", "kursiv", "brus", "bolalar"];
+
+/**
+ * O'zimiz yasagan shriftlar ro'yxati (`bun run font:make`): o'quvchilarning
+ * haqiqiy qo'l yozuvi namunasidan yasalgan `.ttf` fayllar. Ular yuklab
+ * olinmaydi — fayl va litsenziya matni allaqachon loyihada turadi.
+ */
+const LOCAL_LIST = new URL("../src/assets/fonts/local-fonts.json", import.meta.url);
+
+interface LocalFont {
+  id: string;
+  file: string;
+  label: string;
+}
 
 interface Candidate {
   /** Papka nomi: `ofl/<dir>/` yoki `apache/<dir>/`. */
@@ -29,6 +45,8 @@ interface Candidate {
   category: Category;
   /** Litsenziya fayli manzili (papkaga nisbatan). */
   license: string;
+  /** O'zimiz yasagan shrift: fayl loyihada, yuklab olinmaydi. */
+  local?: boolean;
 }
 
 const CANDIDATES: Candidate[] = [
@@ -206,7 +224,18 @@ async function main(): Promise<void> {
   const entries: Entry[] = [];
   const skipped: string[] = [];
 
-  for (const candidate of CANDIDATES) {
+  const locals: Candidate[] = existsSync(LOCAL_LIST)
+    ? (JSON.parse(await readFile(LOCAL_LIST, "utf8")) as LocalFont[]).map((item) => ({
+        dir: `local/${item.id}`,
+        files: [item.file],
+        label: item.label,
+        category: "ozbek" as const,
+        license: "",
+        local: true,
+      }))
+    : [];
+
+  for (const candidate of [...locals, ...CANDIDATES]) {
     const id = idFor(candidate.dir);
     let bytes: Uint8Array | null = null;
     let file = "";
@@ -218,6 +247,7 @@ async function main(): Promise<void> {
         file = name;
         break;
       }
+      if (candidate.local) continue;
       const fetched = await download(`${RAW}/${candidate.dir}/${encodeURIComponent(name).replace(/%5B/g, "[").replace(/%5D/g, "]")}`);
       if (fetched) {
         bytes = fetched;
@@ -248,7 +278,7 @@ async function main(): Promise<void> {
 
     // Litsenziya matnini ham saqlaymiz.
     const licenseTarget = new URL(`${id}.txt`, LICENSE_DIR);
-    if (!existsSync(licenseTarget)) {
+    if (!existsSync(licenseTarget) && !candidate.local) {
       const text = await download(`${RAW}/${candidate.dir}/${candidate.license}`);
       if (text) await writeFile(licenseTarget, text);
     }
@@ -291,7 +321,13 @@ async function main(): Promise<void> {
     );
   }
 
-  entries.sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
+  // O'zbek qo'l yozuvi shriftlari ro'yxat boshida turadi (eng kerakli toifa).
+  entries.sort(
+    (a, b) =>
+      Number(b.category === "ozbek") - Number(a.category === "ozbek") ||
+      a.category.localeCompare(b.category) ||
+      a.label.localeCompare(b.label),
+  );
 
   const source = `// AVTOMATIK ISHLAB CHIQARILGAN FAYL — qo'lda tahrirlamang.
 // Yangilash: bun run fonts:fetch
@@ -300,7 +336,7 @@ async function main(): Promise<void> {
 // shriftini tasvirlaydi: qaysi belgilarni qamrab olishi, x-balandligi va
 // shunga mos o'lcham koeffitsienti (shriftlar bir xil ko'rinishda bo'lishi uchun).
 
-export type FontCategory = ${Array.from(new Set(entries.map((entry) => `"${entry.category}"`))).join(" | ")};
+export type FontCategory = ${CATEGORIES.map((category) => `"${category}"`).join(" | ")};
 
 export interface FontLibraryEntry {
   /** Dvigatelda ishlatiladigan identifikator (masalan "caveat"). */

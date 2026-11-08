@@ -248,9 +248,11 @@ export function imageKindOf(bytes: Uint8Array): "jpeg" | "png" | "unknown" {
  * Rasm baytlarini RGBA ko'rinishiga aylantiradi. Qo'llab-quvvatlanmagan formatda
  * xato tashlaydi — bot bu xatoni foydalanuvchiga tushunarli xabar qilib ko'rsatadi.
  */
-export function decodeSampleImage(bytes: Uint8Array): SampleImage {
+export function decodeSampleImage(bytes: Uint8Array, maxSide = MAX_SAMPLE_SIDE): SampleImage {
+  // `maxSide` — kichraytirish chegarasi: namuna o'lchovi uchun 1600 px yetadi,
+  // shrift shablonidan harf qirqish esa yuqoriroq aniqlik talab qiladi.
   const kind = imageKindOf(bytes);
-  if (kind === "jpeg") return shrinkImage(decodeJpeg(bytes));
-  if (kind === "png") return shrinkImage(decodePng(bytes));
+  if (kind === "jpeg") return shrinkImage(decodeJpeg(bytes), maxSide);
+  if (kind === "png") return shrinkImage(decodePng(bytes), maxSide);
   throw new Error("Rasm formati tanishmadi — JPEG yoki PNG kerak (Telegram'da «rasm sifatida» yuboring).");
 }

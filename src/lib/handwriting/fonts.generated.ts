@@ -5,7 +5,7 @@
 // shriftini tasvirlaydi: qaysi belgilarni qamrab olishi, x-balandligi va
 // shunga mos o'lcham koeffitsienti (shriftlar bir xil ko'rinishda bo'lishi uchun).
 
-export type FontCategory = "bolalar" | "bosma" | "brus" | "erkin" | "kursiv" | "ozoda";
+export type FontCategory = "ozbek" | "erkin" | "ozoda" | "bosma" | "kursiv" | "brus" | "bolalar";
 
 export interface FontLibraryEntry {
   /** Dvigatelda ishlatiladigan identifikator (masalan "caveat"). */

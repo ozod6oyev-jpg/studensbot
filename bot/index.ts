@@ -4274,6 +4274,30 @@ async function handleCommand(chatId: number, text: string): Promise<void> {
     return;
   }
 
+  // O'zbek qo'l yozuvi shrifti uchun namuna varag'i (chop etiladigan A4 PDF).
+  if (command === "/shablon" || command === "/namuna") {
+    try {
+      const pdf = await readFile(new URL("../public/shrift-namunasi.pdf", import.meta.url));
+      await sendDocumentFile(chatId, new Uint8Array(pdf), {
+        filename: "shrift-namunasi.pdf",
+        mime: "application/pdf",
+        caption: [
+          "✍️ O'zbek qo'l yozuvi — shrift namunasi",
+          "",
+          "1. Varaqni A4 qilib chop eting (masshtabsiz, «haqiqiy o'lcham»).",
+          "2. Har katakka burchakdagi harfni o'z yozuvingizda, asosiy chiziqqa tayantirib yozing.",
+          "3. Ko'k yoki qora ruchka ishlating; to'rtta qora burchak ko'rinadigan qilib, yorug' joyda tekis suratga oling.",
+          "",
+          "Surat shu yozuvdan yangi o'zbek qo'l yozuvi shrifti yasash uchun ishlatiladi.",
+        ].join("\n"),
+        markup: mainKeyboard(),
+      });
+    } catch {
+      await sendMessage(chatId, "Namuna varag'i hozircha tayyor emas — keyinroq urinib ko'ring. 🙏", mainKeyboard());
+    }
+    return;
+  }
+
   if (command === "/fonts") {
     await openFontPage(chatId, fontPageOf(chatId));
     return;
