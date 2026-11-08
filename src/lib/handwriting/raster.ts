@@ -23,6 +23,15 @@ export class InkCanvas {
   }
 
   /**
+   * Maskani tozalaydi. Bir nechta varaqa bitta kanvasda ketma-ket chizilganda
+   * har varaqa oldidan chaqirilishi shart — aks holda oldingi varaqalarning
+   * siyohi keyingisiga qo'shilib, yozuv ustma-ust «bulg'anib» chiqadi.
+   */
+  clear(): void {
+    this.mask.fill(0);
+  }
+
+  /**
    * Konturlar guruhini to'ldiradi (even-odd qoidasi bo'yicha).
    * Har bir guruh alohida chaqirilishi kerak: binar yozuv tufayli
    * turli guruhlarning kesishishi avtomatik birlashadi.

@@ -1542,6 +1542,45 @@ async function main(): Promise<void> {
       `bet o'zi yozilgan uslubni saqlaydi (${JSON.stringify(writtenSide?.style ?? null)})`,
     );
 
+    console.log("\n=== 36-holat: yozilgan betlarning shriftini almashtirish va qaytarish ===");
+    const rsSideFonts = async (): Promise<string[]> => {
+      const parsed = JSON.parse(await readFile(join(dataDir, "notebooks.json"), "utf8")) as {
+        notebooks: { chatId: number; sides: { text: string; style?: { font?: string } }[] }[];
+      };
+      return parsed.notebooks
+        .filter((notebook) => notebook.chatId === TEST_CHAT_ID)
+        .flatMap((notebook) => notebook.sides)
+        .filter((side) => side.text.trim().length > 0)
+        .map((side) => side.style?.font ?? "?");
+    };
+    const rsFontSet = countTexts("✅ Yozuv uslubi");
+    send("/marck");
+    await waitFor(() => countTexts("✅ Yozuv uslubi") > rsFontSet, 20000, "shrift almashtirildi (/marck)");
+    const rsEditMenus = countTexts("— tahrirlash");
+    send("🛠 Tahrirlash");
+    await waitFor(() => countTexts("— tahrirlash") > rsEditMenus, 20000, "tahrirlash menyusi");
+    const rsEditMenu = mock.texts.filter((entry) => entry.text.includes("— tahrirlash")).pop();
+    assert(
+      keyboardLabels(rsEditMenu?.markup ?? "").includes("🖋 Shriftni almashtirish"),
+      "tahrirlash menyusida «🖋 Shriftni almashtirish» tugmasi bor",
+    );
+    const rsRestyled = countTexts("yangi uslubda qayta yozildi");
+    send("🖋 Shriftni almashtirish");
+    await waitFor(() => countTexts("yangi uslubda qayta yozildi") > rsRestyled, 120000, "betlar qayta yozildi");
+    const rsAfterRestyle = await rsSideFonts();
+    assert(
+      rsAfterRestyle.includes("marckscript"),
+      `yozilgan betlar yangi shriftga o'tdi (${[...new Set(rsAfterRestyle)].join(", ")})`,
+    );
+    const rsUndone = countTexts("amali orqaga qaytarildi");
+    send("↩️ Oxirgi amalni qaytarish");
+    await waitFor(() => countTexts("amali orqaga qaytarildi") > rsUndone, 60000, "shrift almashtirish qaytarildi");
+    const rsAfterUndo = await rsSideFonts();
+    assert(
+      !rsAfterUndo.includes("marckscript"),
+      `orqaga qaytarishda betlar eski shriftiga qaytdi (${[...new Set(rsAfterUndo)].join(", ")})`,
+    );
+
     console.log(
       `\nAPI chaqiruvlari: ${[
         "getMe",

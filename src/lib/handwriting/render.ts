@@ -86,6 +86,10 @@ async function renderPage(
   const shear = Math.tan(((personal?.slant ?? 0) * Math.PI) / 180);
   const weight = personal?.weight ?? 1;
 
+  // Bitta kanvas barcha varaqalar uchun qayta ishlatiladi: har varaqa toza
+  // boshlanishi kerak (avval mask tozalanmasdi — 2-varaqada 1-varaqaning
+  // yozuvi ham chiqib, matn ustma-ust bulg'anardi).
+  canvas.clear();
   alphaMap.fill(0);
 
   const pushContours = (contours: Contour[], alpha: number) => {
@@ -241,7 +245,10 @@ async function renderPage(
     width,
     height,
     png,
-    rgba,
+    // Har varaqa o'z nusxasini oladi: bufer keyingi varaqa uchun qayta
+    // yoziladi (avval hamma varaqalar bitta massivni ko'rsatardi va PDF'da
+    // ko'p varaqali betning hamma sahifasi oxirgisi bilan bir xil chiqardi).
+    rgba: rgba.slice(),
     side: verso ? "verso" : "recto",
   };
 }

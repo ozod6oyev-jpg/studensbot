@@ -36,7 +36,9 @@ export type MiniAppNotebookAction =
   /** Bitta betdagi yozuvni o'chirish. */
   | "clearSide"
   /** Betlar/qatorlar/so'zlar bo'yicha oraliqni o'chirish. */
-  | "deleteRange";
+  | "deleteRange"
+  /** Yozilgan betlarni joriy uslubda (shrift, o'lcham, siyoh) qayta yozish. */
+  | "restyle";
 export const MINI_APP_NOTEBOOK_ACTIONS: MiniAppNotebookAction[] = [
   "create",
   "rename",
@@ -45,6 +47,7 @@ export const MINI_APP_NOTEBOOK_ACTIONS: MiniAppNotebookAction[] = [
   "book",
   "clearSide",
   "deleteRange",
+  "restyle",
 ];
 /** Shaxsiy uslub: o'lchash, yoqish, o'chirish. */
 export const MINI_APP_STYLE_PATH = "/mini-app/style";
@@ -240,6 +243,10 @@ export interface MiniAppNotebookRequest {
   /** `deleteRange` uchun oraliq chegaralari (1 dan boshlanadigan qator/so'z). */
   from?: unknown;
   to?: unknown;
+  /** `restyle` uchun Studio'dagi joriy uslub (bot tekshiradi va saqlaydi). */
+  style?: unknown;
+  /** `restyle` uchun betlar: berilmasa — butun daftar. */
+  sideIndexes?: unknown;
 }
 
 /** O'chirish oralig'ining bir nuqtasi (bet indeksi 0 dan, qator/so'z 1 dan). */
@@ -520,6 +527,7 @@ export function createMiniAppHandler(
       name?: unknown;
       from?: unknown;
       to?: unknown;
+      sideIndexes?: unknown;
     };
     try {
       // Uslub so'rovida namuna suratlari keladi — chegara kattaroq.
@@ -679,6 +687,8 @@ export function createMiniAppHandler(
           sideIndex,
           ...(point(payload.from) ? { from: point(payload.from) } : {}),
           ...(point(payload.to) ? { to: point(payload.to) } : {}),
+          ...(payload.style !== undefined ? { style: payload.style } : {}),
+          ...(Array.isArray(payload.sideIndexes) ? { sideIndexes: payload.sideIndexes.slice(0, 400) } : {}),
         });
         sendJson(
           response,

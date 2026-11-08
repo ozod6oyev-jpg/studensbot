@@ -27,13 +27,6 @@ const RULE_RGB = [152, 170, 200];
 const GRID_RGB = [156, 180, 204];
 const MARGIN_RGB = [214, 85, 106];
 
-function blend(out: Uint8ClampedArray, index: number, rgb: number[], alpha: number) {
-  const inv = 1 - alpha;
-  out[index] = out[index] * inv + rgb[0] * alpha;
-  out[index + 1] = out[index + 1] * inv + rgb[1] * alpha;
-  out[index + 2] = out[index + 2] * inv + rgb[2] * alpha;
-}
-
 /** Katak daftar uchun hujayra o'lchami. */
 export function gridCell(style: NotebookStyle): number {
   return Math.max(18, Math.round(style.fontSize * 0.88));
@@ -46,33 +39,25 @@ export function gridCell(style: NotebookStyle): number {
 export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: NotebookStyle): void {
   const { width, height } = layout;
   const cell = gridCell(style);
-  const spineWidth = Math.round(width * 0.022);
   // Orqa tomon (verso) uchun chegara va muqova soyasi oynaga aks etadi.
   const mirrored = layout.marginOnRight === true;
   const marginX = mirrored ? width - 1 - layout.marginLeft : layout.marginLeft;
 
-  // Toza varaq — alohida oq qog'oz: unda daftar muqovasi (qirra soyasi) ham,
-  // qizil chegara ham bo'lmaydi.
-  const bound = style.paper !== "plain";
-  const marginLine = layout.marginLine && bound;
+  // Toza varaq — alohida oq qog'oz: unda qizil chegara bo'lmaydi.
+  const marginLine = layout.marginLine && style.paper !== "plain";
 
   for (let y = 0; y < height; y += 1) {
-
     const gridRow = style.paper === "grid" && y % cell === 0;
     const ruleDistance = style.paper === "lined" ? lineRuleDistance(y, layout) : 2;
 
     for (let x = 0; x < width; x += 1) {
       const index = (y * width + x) * 4;
 
-      // Daftar betida muqova tomonida juda mayin kulrang soya (verso — o'ngda);
-      // qolgan hamma joy oppoq.
-      const spineDistance = mirrored ? width - 1 - x : x;
-      const spine = bound && spineDistance < spineWidth ? Math.pow(1 - spineDistance / spineWidth, 1.8) : 0;
-      const tone = 1 - spine * 0.03;
-
-      let r = PAPER_BASE[0] * tone;
-      let g = PAPER_BASE[1] * tone;
-      let b = PAPER_BASE[2] * tone;
+      // Qog'oz butunlay oppoq: qirra soyasi varaqaning o'zida chizilmaydi
+      // (kitob ko'rinishida umurtqa soyasini interfeys o'zi qo'yadi).
+      let r = PAPER_BASE[0];
+      let g = PAPER_BASE[1];
+      let b = PAPER_BASE[2];
 
       if (ruleDistance < 1) {
         const strength = Math.min(1, (1 - ruleDistance) * 0.6) * 0.72;
@@ -99,19 +84,6 @@ export function paintPaper(out: Uint8ClampedArray, layout: PaperLayout, style: N
       out[index + 1] = g;
       out[index + 2] = b;
       out[index + 3] = 255;
-    }
-  }
-
-  // Muqova tomonidagi qirra soyasi — yumshoq, neytral kulrang (faqat daftarda).
-  // Verso varaqada u o'ng tomonda bo'ladi (x koordinatasi oynaga aks etadi).
-  if (!bound) return;
-  const spineEdge = Math.round(width * 0.016);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < spineEdge; x += 1) {
-      const targetX = mirrored ? width - 1 - x : x;
-      const index = (y * width + targetX) * 4;
-      const strength = 0.18 * Math.pow(1 - x / spineEdge, 2.2);
-      blend(out, index, [150, 150, 150], strength);
     }
   }
 }

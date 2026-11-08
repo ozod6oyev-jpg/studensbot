@@ -202,11 +202,12 @@ export function deleteWordRange(text: string, from: number, to: number): { text:
   );
   const kept = [...tokens.slice(0, start), ...tokens.slice(end + 1)];
   if (end + 1 < tokens.length) {
-    // Qolgan qatorlar o'z joyida turishi uchun o'chirilgan oraliqdagi barcha
-    // qator uzilishlari oraliqdan keyingi so'zga o'tadi (daftarda o'chirilgan
-    // joy bo'sh qoladi, pastdagi yozuv yuqoriga siljimaydi).
-    let newlines = 0;
-    for (let index = start; index <= end + 1; index += 1) newlines += tokens[index].newlinesBefore;
+    // O'chirilgan joy yopiladi (pastdagi yozuv yuqoriga ko'tariladi), lekin
+    // qator tuzilishi buzilmaydi: oraliq qator boshidan boshlangan bo'lsa yoki
+    // keyingi so'z yangi qatordan boshlangan bo'lsa, u yangi qatorda qoladi.
+    // (Masalan «A\nB\nC» dan «B» o'chsa — «A\nC»; boshdagi bo'sh qatorlar
+    // ham saqlanadi.)
+    const newlines = Math.max(tokens[start].newlinesBefore, tokens[end + 1].newlinesBefore);
     kept[start] = { ...kept[start], newlinesBefore: newlines };
   }
   return { text: tokensToText(kept), removed };

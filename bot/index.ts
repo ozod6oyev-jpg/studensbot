@@ -317,6 +317,7 @@ const L = {
   cardRename: "✏️ Nomini o'zgartirish",
   editDelete: "✂️ Yozuvni o'chirish",
   editUndo: "↩️ Oxirgi amalni qaytarish",
+  editRestyle: "🖋 Shriftni almashtirish",
   writeContinue: "▶️ Davom etish",
   writeUnder: "⬇️ Yozuvning tagidan",
   writeNewSide: "➕ Yangi betdan",
@@ -1875,9 +1876,12 @@ async function miniAppState(request: MiniAppStateRequest): Promise<MiniAppState>
           const sideAt = (sideIndex: number) => {
             if (sideIndex >= capacity) return null;
             const text = notebook.sides[sideIndex]?.text ?? "";
-            // Yozilmagan bo'sh bet ko'rsatilmaydi (varaq oq bo'lib turadi).
-            if (text.length === 0 && sideIndex >= usedSides) return null;
-            return { index: sideIndex, text, style: notebookStyle(chatId, notebook, sideIndex) };
+            // Yozilmagan bet ham uslubi bilan qaytadi: Studio uni daftarning
+            // haqiqiy qog'ozida (o'sha chiziq oralig'i, o'lcham, chegara) bo'sh
+            // chizadi. Avval `null` qaytib, o'rniga boshqa oraliqli fon chiqardi.
+            const style =
+              sideIndex < usedSides ? notebookStyle(chatId, notebook, sideIndex) : writeStyle(chatId, notebook, sideIndex);
+            return { index: sideIndex, text, style };
           };
           return {
             index,
@@ -2190,6 +2194,22 @@ async function miniAppNotebook(request: MiniAppNotebookRequest): Promise<MiniApp
     };
   }
 
+  // `restyle`: yozilgan betlar Studio'dagi joriy uslubda qayta yoziladi.
+  if (request.action === "restyle") {
+    const style = sanitizeStudioStyle(request.style);
+    if (Object.keys(style).length > 0) {
+      const personal = styleStore?.get(chatId, rawSettings(chatId).styleId ?? "");
+      if (personal && style.font && style.font !== personal.baseFont) style.styleId = undefined;
+      await updateSettings(chatId, style);
+    }
+    const indexes = Array.isArray(request.sideIndexes)
+      ? request.sideIndexes.filter((value): value is number => typeof value === "number")
+      : undefined;
+    const outcome = await restyleSides(chatId, notebook, indexes);
+    const message = restyleMessage(outcome, writeStyle(chatId, notebook, 0));
+    return { ok: outcome.changed.length > 0, notebookId: notebook.id, title: notebook.title, message };
+  }
+
   // `undo`: daftar avvalgi holatiga qaytadi, natijani Mini App o'zi ko'rsatadi
   // (holat so'rovi bet matnini qayta o'qiydi) — chatga bet yuborilmaydi.
   if (request.action === "undo") {
@@ -2211,6 +2231,69 @@ async function miniAppNotebook(request: MiniAppNotebookRequest): Promise<MiniApp
     title: notebook.title,
     message: `📄 «${notebook.title}» kitobi chatga yuborildi.`,
   };
+}
+
+/** Betlarni qayta uslublash natijasi. */
+interface RestyleOutcome {
+  /** Yangi uslubda qayta yozilgan betlar (0 dan). */
+  changed: number[];
+  /** Yangi uslubda sig'magani uchun o'zgartirilmagan betlar (0 dan). */
+  skipped: number[];
+}
+
+/**
+ * Yozilgan betlarni **joriy uslubda** (shrift, o'lcham, siyoh, qator oralig'i)
+ * qayta yozadi. Bet matni o'zgarmaydi — faqat ko'rinishi.
+ *
+ * Yangi uslub kattaroq bo'lsa, bet matni bitta betga sig'may qolishi mumkin:
+ * bunday bet o'zgartirilmaydi (matn keyingi betlarga surilib, boshqa betlar
+ * aralashib ketmasin) va bu natijada alohida aytiladi. Hamma o'zgarish bitta
+ * amal sifatida saqlanadi — ↩️ bilan to'liq qaytariladi.
+ */
+async function restyleSides(chatId: number, notebook: Notebook, indexes?: number[]): Promise<RestyleOutcome> {
+  const store = await books();
+  const wanted = (indexes ?? notebook.sides.map((_, index) => index)).filter(
+    (index, position, list) =>
+      Number.isInteger(index) &&
+      index >= 0 &&
+      index < notebook.sides.length &&
+      notebook.sides[index].text.trim().length > 0 &&
+      list.indexOf(index) === position,
+  );
+  const changes: SideChange[] = [];
+  const skipped: number[] = [];
+  for (const index of wanted.sort((a, b) => a - b)) {
+    const style = writeStyle(chatId, notebook, index);
+    const fonts = await fontsFor(style);
+    const fit = await fitToSingleSide(notebook.sides[index].text, { style, fonts });
+    if (!fit.fitsEntirely) {
+      skipped.push(index);
+      continue;
+    }
+    changes.push({ index, text: notebook.sides[index].text, style: sideSnapshot(style) });
+  }
+  if (changes.length > 0 && !(await store.applySides(notebook.id, changes, "shriftni almashtirish"))) {
+    return { changed: [], skipped: wanted };
+  }
+  return { changed: changes.map((change) => change.index), skipped };
+}
+
+/** Qayta uslublash natijasini odam o'qiydigan qilib aytadi. */
+function restyleMessage(outcome: RestyleOutcome, style: NotebookStyle): string {
+  const pages = (list: number[]) => list.map((index) => index + 1).join(", ");
+  if (outcome.changed.length === 0 && outcome.skipped.length === 0) {
+    return "Bu daftarda hali yozilgan bet yo'q — almashtiradigan yozuv ham yo'q.";
+  }
+  return [
+    outcome.changed.length > 0
+      ? `🖋 ${outcome.changed.length} ta bet yangi uslubda qayta yozildi (${displayName(style.font)}, ${style.fontSize}px, ${INK_LABEL[style.ink]}) — ↩️ bilan qaytarish mumkin.`
+      : "",
+    outcome.skipped.length > 0
+      ? `⚠️ ${pages(outcome.skipped)}-bet o'zgarmadi: yangi uslubda matn betga sig'maydi — kichikroq o'lcham yoki zichroq shrift tanlang.`
+      : "",
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
 }
 
 /** Daftarga yozish natijasi (Mini App ham shu bo'yicha javob beradi). */
@@ -3097,16 +3180,29 @@ async function undoLastEdit(chatId: number, notebookId: string): Promise<void> {
   }
 
   const updated = store.get(notebookId) as Notebook;
+  // Qayta chiziladigan betlar: o'zgargan va hozir yozuvi bor betlar. Amal
+  // yangi bet qo'shgan bo'lsa, u olib tashlandi — buni ham aniq aytamiz
+  // (avval «Betlar qayta chizildi:» deyilib, hech narsa yuborilmasdi).
+  const redraw = edit.before
+    .map((entry) => entry.index)
+    .filter((index) => (updated.sides[index]?.text ?? "").trim().length > 0);
+  const cleared = edit.before
+    .map((entry) => entry.index)
+    .filter((index) => index < updated.sides.length && (updated.sides[index]?.text ?? "").trim().length === 0);
   await sendMessage(
     chatId,
     [
       `↩️ «${edit.label}» amali orqaga qaytarildi — daftar avvalgi holatiga keldi.`,
-      "",
-      "Betlar qayta chizildi:",
-    ].join("\n"),
-    reply([[L.backBooks]]),
+      edit.addedSides > 0 ? `🗑 Amal ochgan ${edit.addedSides} ta yangi bet olib tashlandi.` : "",
+      cleared.length > 0 ? `📄 ${cleared.map((index) => index + 1).join(", ")}-bet yana bo'sh.` : "",
+      `📚 Daftarda hozir ${store.usedSides(updated)}/${store.capacity(updated)} bet band.`,
+      redraw.length > 0 ? "\nAvvalgi holatdagi betlar:" : "",
+    ]
+      .filter((line) => line.length > 0)
+      .join("\n"),
+    reply([[L.editUndo], [L.backBooks]]),
   );
-  for (const entry of edit.before) await sendSide(chatId, updated, entry.index);
+  for (const index of redraw) await sendSide(chatId, updated, index);
 }
 
 /** Daftar tahrirlash menyusi. */
@@ -3121,11 +3217,12 @@ async function openEditMenu(chatId: number, notebook: Notebook): Promise<void> {
       "",
       `${L.editDelete} — betdagi qator va so'zlar bo'yicha oraliqni o'chiradi.`,
       `${L.editUndo} — oxirgi yozuv yoki o'chirishni bekor qiladi.`,
+      `${L.editRestyle} — yozilgan betlarni hozirgi shrift, o'lcham va siyohda qayta yozadi.`,
       `${L.cardRename} — daftar nomini almashtiradi.`,
       "",
       last ? `Oxirgi amal: «${last.label}».` : "Hozircha tahrir amali bajarilmagan.",
     ].join("\n"),
-    reply([[L.editDelete], [L.editUndo], [L.cardRename], [L.backBooks]]),
+    reply([[L.editDelete], [L.editUndo], [L.editRestyle], [L.cardRename], [L.backBooks]]),
   );
 }
 
@@ -3293,6 +3390,21 @@ async function handleEditFlowLabel(chatId: number, label: string): Promise<boole
       await startDeleteFlow(chatId, notebook);
       return true;
     }
+  }
+  if (un === L.editRestyle) {
+    if (!editTarget) {
+      await openMenu(chatId, "books");
+      return true;
+    }
+    await tg("sendChatAction", { chat_id: chatId, action: "upload_photo" }).catch(() => undefined);
+    const outcome = await restyleSides(chatId, editTarget);
+    const updated = store.get(editTarget.id) as Notebook;
+    await sendMessage(chatId, restyleMessage(outcome, writeStyle(chatId, updated, 0)), reply([[L.editUndo], [L.backBooks]]));
+    for (const index of outcome.changed.slice(0, 6)) await sendSide(chatId, updated, index);
+    if (outcome.changed.length > 6) {
+      await sendMessage(chatId, `Qolgan betlarni ${L.cardDownload} bilan PDF kitobda ko'rasiz.`, reply([[L.editUndo], [L.backBooks]]));
+    }
+    return true;
   }
   if (un === L.editUndo || un === L.writeUndo) {
     if (editTarget) {

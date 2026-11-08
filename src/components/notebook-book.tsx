@@ -30,6 +30,11 @@ export interface NotebookBookProps {
   busy: boolean;
   /** Bu qiymat o'zgarganda kitob qayta o'qiladi (yozuvdan keyin). */
   refreshKey?: string | number;
+  /**
+   * Studio'dagi joriy uslub (shrift, o'lcham, siyoh) — «Shriftni almashtirish»
+   * yozilgan betlarni shu uslubda qayta yozadi.
+   */
+  currentStyle?: Partial<NotebookStyle>;
 }
 
 type LoadStatus = "idle" | "loading" | "ready" | "error";
@@ -147,7 +152,7 @@ function useSideMeasure(text: string, style: NotebookStyle): SideMeasureState {
  * yoki tanlangan oraliqni (qatordan-so'zga) — ikkinchisi botdagi ✂️ Yozuvni
  * o'chirish oqimi bilan bir xil, faqat shu yerda bajariladi.
  */
-export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: NotebookBookProps) {
+export function NotebookBook({ notebookId, title, onManage, busy, refreshKey, currentStyle }: NotebookBookProps) {
   const [spreadIndex, setSpreadIndex] = useState(0);
   const [spread, setSpread] = useState<MiniAppSpread | null>(null);
   const [status, setStatus] = useState<LoadStatus>("idle");
@@ -163,9 +168,16 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
   const [to, setTo] = useState<MiniAppPoint | null>(null);
   const [pickHint, setPickHint] = useState<string | null>(null);
 
+  // Daftar boshqa joydan o'zgarsa (yozuv, undo, Studio menyusi), kitobdagi
+  // oldingi amal xabari endi to'g'ri emas — u yashiriladi.
+  useEffect(() => {
+    setOutcome(null);
+  }, [refreshKey]);
+
   // Daftar almashsa — kitob boshidan ochiladi.
   useEffect(() => {
     setSpreadIndex(0);
+    setSheetSub(0);
     setArmed(null);
     setOutcome(null);
     setStep(null);
@@ -210,15 +222,43 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
   }, [notebookId, spreadIndex, refreshKey, reloadTick]);
 
   const total = spread?.total ?? 1;
-  const canBack = spreadIndex > 0;
-  const canForward = spreadIndex < total - 1;
+
+  /**
+   * Toza (oq) qog'ozli daftar kitobdek ochilmaydi: A4 varaqlar ustma-ust
+   * taxlanadi va chap yuqori burchakdan bitta skoba bilan tikiladi. Bunday
+   * «taxlam»da betlar birma-bir ko'rinadi — `sheetSub` ko'rinishdagi ikki
+   * betning qaysi biri (0 — birinchisi, 1 — ikkinchisi) ochiqligini bildiradi.
+   */
+  const stacked = (spread?.left?.style?.paper ?? spread?.right?.style?.paper) === "plain";
+  const [sheetSub, setSheetSub] = useState<0 | 1>(0);
+  const hasRight = spread?.right !== null && spread?.right !== undefined;
+  const canBack = stacked ? spreadIndex > 0 || sheetSub === 1 : spreadIndex > 0;
+  const canForward = stacked
+    ? (sheetSub === 0 && hasRight) || spreadIndex < total - 1
+    : spreadIndex < total - 1;
 
   const flip = useCallback(
     (delta: number) => {
       setArmed(null);
+      if (stacked) {
+        // Taxlamda bitta-bitta bet varaqlanadi (ko'rinish ichida, keyin keyingisiga).
+        if (delta > 0 && sheetSub === 0 && hasRight) {
+          setSheetSub(1);
+          return;
+        }
+        if (delta < 0 && sheetSub === 1) {
+          setSheetSub(0);
+          return;
+        }
+        const next = Math.max(0, Math.min(total - 1, spreadIndex + delta));
+        if (next === spreadIndex) return;
+        setSheetSub(delta > 0 ? 0 : 1);
+        setSpreadIndex(next);
+        return;
+      }
       setSpreadIndex((prev) => Math.max(0, Math.min(total - 1, prev + delta)));
     },
-    [total],
+    [total, stacked, sheetSub, hasRight, spreadIndex],
   );
 
   // Klaviatura: strelkalar bilan varaqlash (Telegram oynasida ham qulay).
@@ -255,6 +295,23 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
       }
     },
     [notebookId, onManage],
+  );
+
+  /** Yozilgan betlarni joriy uslubda qayta yozadi (`indexes` berilmasa — butun daftar). */
+  const restyle = useCallback(
+    async (indexes?: number[]) => {
+      if (!notebookId) return;
+      setArmed(null);
+      const result = await onManage({
+        action: "restyle",
+        notebookId,
+        ...(currentStyle ? { style: currentStyle } : {}),
+        ...(indexes ? { sideIndexes: indexes } : {}),
+      });
+      setOutcome({ ok: result.ok, message: result.message });
+      if (result.ok) setReloadTick((prev) => prev + 1);
+    },
+    [notebookId, onManage, currentStyle],
   );
 
   const startRange = useCallback(() => {
@@ -367,9 +424,9 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
       <CardHeader>
         <CardTitle className="hand text-2xl">Kitob ko&apos;rinishi</CardTitle>
         <CardDescription>
-          Daftar ochiq holda: chap va o&apos;ng bet bir joydan birlashtirilgan. Yon
-          tomonlardagi xira strelkalar bilan varaqlaysiz; yozuvning bir qismini
-          &laquo;Oraliqni o&apos;chirish&raquo; bilan tanlab o&apos;chirasiz.
+          Yo&apos;l-yo&apos;l va katak daftar ochiq holda (ikki bet yonma-yon), toza qog&apos;oz
+          esa chap yuqori burchakdan tikilgan varaqlar taxlami bo&apos;lib ko&apos;rinadi.
+          Pastdagi strelkalar bilan varaqlaysiz.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -398,6 +455,39 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
                 {spread ? `${spread.usedSides}/${spread.capacity} bet` : "…"} ·{" "}
                 {spreadIndex + 1}/{total} ko&apos;rinish
               </span>
+            </div>
+
+            {/* Yozilgan betlarning shriftini almashtirish. */}
+            <div className="space-y-2 rounded-xl border border-paper-edge bg-white/60 p-2.5">
+              <p className="text-xs font-semibold text-ink">🖋 Shriftni almashtirish</p>
+              <p className="text-[11px] leading-relaxed text-pencil/70">
+                Yozilgan betlar «Uslub» bo&apos;limida tanlangan shrift, o&apos;lcham va siyohda
+                qayta yoziladi. Matn o&apos;zgarmaydi; ↩️ bilan qaytarsa bo&apos;ladi.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || !spread || rangeActive}
+                  onClick={() =>
+                    void restyle(
+                      stacked
+                        ? [spreadIndex * 2 + sheetSub]
+                        : [spreadIndex * 2, spreadIndex * 2 + 1],
+                    )
+                  }
+                >
+                  {stacked ? "Shu betga" : "Shu ikki betga"}
+                </Button>
+                <Button
+                  variant="marker"
+                  size="sm"
+                  disabled={busy || !spread || rangeActive}
+                  onClick={() => void restyle()}
+                >
+                  Butun daftarga
+                </Button>
+              </div>
             </div>
 
             {/* Oraliqni o'chirish boshqaruvi. */}
@@ -461,8 +551,61 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
               )}
             </div>
 
-            <div className="relative mx-auto w-full max-w-[460px] rounded-2xl border border-paper-edge bg-paper-deep/60 p-1.5 shadow-paper">
-              <div className="relative grid grid-cols-2 overflow-hidden rounded-xl">
+            {stacked ? (
+            /* Toza qog'oz: A4 varaqlar ustma-ust taxlangan, chap yuqori burchakdan
+               bitta skoba bilan tikilgan. Orqadagi varaqlarning cheti ko'rinib turadi. */
+            <div className="mx-auto w-full max-w-[340px]">
+              <div className="relative mr-2 mb-2">
+                <span className="absolute inset-0 translate-x-2 translate-y-2 rounded-[2px] border border-black/10 bg-white shadow-sm" />
+                <span className="absolute inset-0 translate-x-1 translate-y-1 rounded-[2px] border border-black/10 bg-white" />
+                <div className="relative overflow-hidden rounded-[2px] border border-black/10 shadow-paper">
+                  <BookPage side={(sheetSub === 1 ? spread?.right : spread?.left) ?? null} pageNumber={spreadIndex * 2 + sheetSub + 1} position="single" />
+                </div>
+                {/* Skoba: chap yuqori burchakda, qiya. */}
+                <span className="pointer-events-none absolute left-[4%] top-[2.6%] z-10 h-[3px] w-[13%] -rotate-45 rounded-full bg-gradient-to-b from-zinc-300 via-zinc-400 to-zinc-600 shadow-[0_1px_1px_rgba(0,0,0,0.35)]" />
+                {status === "loading" && (
+                  <span className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] text-pencil/70">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    ochilmoqda
+                  </span>
+                )}
+              </div>
+              <div className="mt-2">
+                <BookHalf
+                  side={(sheetSub === 1 ? spread?.right : spread?.left) ?? null}
+                  pageNumber={spreadIndex * 2 + sheetSub + 1}
+                  armed={armed}
+                  busy={busy}
+                  onArm={setArmed}
+                  onClear={clearSide}
+                  step={step}
+                  pending={pending}
+                  from={from}
+                  to={to}
+                  onPickLine={pickLine}
+                  onPickWord={pickWord}
+                />
+              </div>
+            </div>
+            ) : (
+            /* Ochiq daftar: to'q muqova ustida ikki bet, o'rtada buklanish
+                soyasi. Betlar bir xil balandlikda; tugmalar va strelkalar
+                betdan tashqarida — yozuvni to'smaydi. */
+            <div className="mx-auto w-full max-w-[460px]">
+              <div className="relative rounded-lg bg-ink p-1.5 shadow-paper">
+                <div className="grid grid-cols-2 overflow-hidden rounded-sm bg-white">
+                  <BookPage side={spread?.left ?? null} pageNumber={spreadIndex * 2 + 1} position="left" />
+                  <BookPage side={spread?.right ?? null} pageNumber={spreadIndex * 2 + 2} position="right" />
+                </div>
+                {status === "loading" && (
+                  <span className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[10px] text-pencil/70">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    ochilmoqda
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-2 grid grid-cols-2 gap-2">
                 <BookHalf
                   side={spread?.left ?? null}
                   pageNumber={spreadIndex * 2 + 1}
@@ -491,43 +634,35 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
                   onPickLine={pickLine}
                   onPickWord={pickWord}
                 />
-                {/* Muqova o'rtasi: ikki betni birlashtirib turadigan soya. */}
-                <span className="pointer-events-none absolute inset-y-0 left-1/2 w-4 -translate-x-1/2 bg-gradient-to-r from-ink/10 via-ink/25 to-ink/10" />
               </div>
-
-              {/* Varaqlash strelkalari — xira, shuning uchun yozuvni to'smaydi. */}
-              <button
-                type="button"
-                title="Oldingi ko'rinish"
-                aria-label="Oldingi ko'rinish"
-                disabled={!canBack || status === "loading"}
-                onClick={() => flip(-1)}
-                className="absolute left-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-paper/70 text-ink/40 shadow-sm backdrop-blur-sm transition-colors hover:text-ink/75 disabled:pointer-events-none disabled:opacity-60"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                title="Keyingi ko'rinish"
-                aria-label="Keyingi ko'rinish"
-                disabled={!canForward || status === "loading"}
-                onClick={() => flip(1)}
-                className="absolute right-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-paper/70 text-ink/40 shadow-sm backdrop-blur-sm transition-colors hover:text-ink/75 disabled:pointer-events-none disabled:opacity-60"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-
-              {status === "loading" && (
-                <span className="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full bg-white/85 px-2 py-0.5 text-[10px] text-pencil/70">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  ochilmoqda
-                </span>
-              )}
             </div>
+            )}
 
-            <p className="text-center text-[11px] leading-relaxed text-pencil/65">
-              Strelkalar yoki klaviaturadagi ← → tugmalari bilan varaqlaysiz.
-            </p>
+            <div className="flex items-center justify-center gap-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Oldingi ko'rinish"
+                  disabled={!canBack || status === "loading"}
+                  onClick={() => flip(-1)}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="min-w-[5rem] text-center text-xs font-semibold text-ink/75">
+                  {stacked
+                    ? `${spreadIndex * 2 + sheetSub + 1}-bet`
+                    : `${spreadIndex * 2 + 1}–${spreadIndex * 2 + 2}-bet · ${spreadIndex + 1}/${total}`}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Keyingi ko'rinish"
+                  disabled={!canForward || status === "loading"}
+                  onClick={() => flip(1)}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+            </div>
 
             {outcome && (
               <p
@@ -545,6 +680,55 @@ export function NotebookBook({ notebookId, title, onManage, busy, refreshKey }: 
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Kitobning bitta beti — faqat rasm. Bo'sh bet ham daftarning o'z qog'ozida
+ * (o'sha chiziq oralig'i, o'lcham, chegara) chiziladi, shuning uchun ikki bet
+ * bir-biriga mos turadi. Ichki chetida (buklanish tomonda) mayin soya bor —
+ * ochiq daftarning o'rtasi shunday ko'rinadi.
+ */
+function BookPage({
+  side,
+  pageNumber,
+  position,
+}: {
+  side: MiniAppSpreadSide | null;
+  pageNumber: number;
+  position: "left" | "right" | "single";
+}) {
+  const style: NotebookStyle = { ...DEFAULT_STYLE, ...(side?.style ?? {}) };
+  const size = pageSizeFor(style.pageFormat);
+  const rendered = useNotebookRender(side?.text ?? "", style, { renderEmpty: side !== null });
+  const page = rendered.pages[0];
+
+  return (
+    <div className="relative w-full bg-white" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
+      {page && <img src={page.url} alt={`${pageNumber}-bet`} className="absolute inset-0 h-full w-full object-cover" />}
+      {!page && side !== null && (
+        <span className="absolute inset-0 flex items-center justify-center">
+          <Loader2 className="h-4 w-4 animate-spin text-pencil/30" />
+        </span>
+      )}
+      {/* Buklanish soyasi: chap betda o'ng chetida, o'ng betda chap chetida
+          (taxlamdagi yakka varaqda buklanish yo'q). */}
+      {position !== "single" && (
+      <>
+      <span
+        className={cn(
+          "pointer-events-none absolute inset-y-0 w-[9%]",
+          position === "left"
+            ? "right-0 bg-gradient-to-l from-black/[0.16] via-black/[0.05] to-transparent"
+            : "left-0 bg-gradient-to-r from-black/[0.16] via-black/[0.05] to-transparent",
+        )}
+      />
+      <span
+        className={cn("pointer-events-none absolute inset-y-0 w-px bg-black/20", position === "left" ? "right-0" : "left-0")}
+      />
+      </>
+      )}
+    </div>
   );
 }
 
@@ -566,11 +750,11 @@ interface BookHalfProps {
 }
 
 /**
- * Kitobning bir tomoni: bet rasmi (yoki bo'sh varaqa), oyog'i (bet raqami +
- * yozuvni o'chirish) va — oraliq tanlanayotganda — qator/so'z tugmalari.
+ * Bet ostidagi boshqaruv: bet raqami, yozuvni o'chirish va — oraliq
+ * tanlanayotganda — qator/so'z tugmalari. Betning o'zidan tashqarida turadi,
+ * shu sababli ikki bet bir xil balandlikda qoladi.
  *
- * `useNotebookRender` va `useSideMeasure` — hooklar, shu sababli har bet
- * alohida komponentda chiziladi (hooklar tsikl ichida chaqirilmaydi).
+ * `useSideMeasure` — hook, shu sababli har bet alohida komponentda.
  */
 function BookHalf({
   side,
@@ -587,9 +771,6 @@ function BookHalf({
   onPickWord,
 }: BookHalfProps) {
   const style: NotebookStyle = { ...DEFAULT_STYLE, ...(side?.style ?? {}) };
-  const size = pageSizeFor(style.pageFormat);
-  const rendered = useNotebookRender(side?.text ?? "", style);
-  const page = rendered.pages[0];
   const text = side?.text ?? "";
   const hasText = text.trim().length > 0;
   const { measure, status: measureStatus } = useSideMeasure(text, style);
@@ -604,22 +785,7 @@ function BookHalf({
   const marksThisSide = from?.side === sideIndex || to?.side === sideIndex;
 
   return (
-    <div className="flex flex-col bg-paper">
-      <div className="relative min-h-[150px] w-full">
-        {page ? (
-          <img src={page.url} alt={`${pageNumber}-bet`} className="block w-full" />
-        ) : (
-          <div
-            className={cn(
-              "w-full",
-              style.paper === "lined" && "paper-lined",
-              style.paper === "grid" && "paper-grid",
-            )}
-            style={{ aspectRatio: `${size.width} / ${size.height}` }}
-          />
-        )}
-      </div>
-
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-paper-edge bg-white/70">
       {(pickingLine || pickingWord) && side !== null && (
         <div className="border-t border-paper-edge/70 bg-white/70 px-2 py-1.5">
           {pickingLine && (
@@ -737,7 +903,7 @@ function BookHalf({
         </p>
       )}
 
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-1 border-t border-paper-edge/70 px-2 py-1.5">
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-1 px-2 py-1.5">
         <span className="text-[11px] font-semibold text-pencil/70">{pageNumber}-bet</span>
 
         {side && hasText && armed !== side.index && (

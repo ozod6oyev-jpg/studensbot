@@ -305,7 +305,9 @@ export type MiniAppNotebookAction =
   /** Bitta betdagi yozuvni o'chirish (kitob ko'rinishidan). */
   | "clearSide"
   /** Betlar/qatorlar/so'zlar bo'yicha oraliqni o'chirish. */
-  | "deleteRange";
+  | "deleteRange"
+  /** Yozilgan betlarni joriy uslubda (shrift, o'lcham, siyoh) qayta yozish. */
+  | "restyle";
 
 /** O'chirish oralig'ining bir nuqtasi (hammasi 1 dan boshlanadi). */
 export interface MiniAppPoint {
@@ -334,6 +336,10 @@ export interface MiniAppNotebookPayload {
   from?: MiniAppPoint;
   /** Oraliq tugashi (`deleteRange`). */
   to?: MiniAppPoint;
+  /** `restyle`: qo'llanadigan uslub (Studio'dagi joriy sozlamalar). */
+  style?: Partial<NotebookStyle>;
+  /** `restyle`: qaysi betlar (berilmasa — butun daftar). */
+  sideIndexes?: number[];
 }
 
 export interface MiniAppNotebookResult {
@@ -722,6 +728,8 @@ export async function manageNotebook(
           : {}),
         ...(payload.from ? { from: payload.from } : {}),
         ...(payload.to ? { to: payload.to } : {}),
+        ...(payload.style ? { style: payload.style } : {}),
+        ...(payload.sideIndexes ? { sideIndexes: payload.sideIndexes } : {}),
       }),
       signal: AbortSignal.timeout(NOTEBOOK_TIMEOUT_MS),
     });

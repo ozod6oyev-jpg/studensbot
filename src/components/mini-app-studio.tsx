@@ -857,6 +857,7 @@ export const MiniAppStudio = memo(function MiniAppStudio({
               }
               onManage={miniApp.manageNotebook}
               busy={miniApp.notebookBusy}
+              currentStyle={style}
               refreshKey={`${miniApp.state.state?.activeId ?? ""}:${
                 miniApp.state.state?.notebooks.find(
                   (entry) => entry.id === miniApp.state.state?.activeId,

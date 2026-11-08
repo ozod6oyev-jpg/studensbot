@@ -746,6 +746,37 @@ function verifyLineRows(): void {
   }
 }
 
+/**
+ * Ko'p varaqli matnda har varaqa faqat o'z yozuvini o'z ichiga olishi kerak.
+ *
+ * Avval rasterizator maskasi varaqalar orasida tozalanmasdi: 2-varaqada
+ * 1-varaqaning yozuvi ham chiqib, matn ustma-ust «bulg'anardi»; hamma
+ * varaqalar esa bitta piksel massivini qaytarardi (PDF'da bir xil sahifalar).
+ */
+async function verifyPagesIndependent(): Promise<void> {
+  console.log("\n=== Varaqalar bir-biriga aralashmaydi ===");
+  const fonts = await loadFonts();
+  // 1-varaq to'la matn, 3-varaqda esa faqat bitta qisqa so'z.
+  const text = `${"Birinchi varaq matni. ".repeat(70)}\n${"\n".repeat(30)}Ikkinchi`;
+  const result = await renderNotebook({ text, style: { pageFormat: "notebook", paper: "plain" }, fonts });
+  const inkOf = (rgba: Uint8ClampedArray): number => {
+    let count = 0;
+    for (let i = 0; i < rgba.length; i += 4) if (rgba[i + 2] - rgba[i] > 60 && rgba[i] < 120) count += 1;
+    return count;
+  };
+  const inks = result.pages.map((page) => inkOf(page.rgba));
+  assert(result.pages.length >= 3, `matn uch varaqaga bo'lindi (${result.pages.length})`);
+  assert(
+    new Set(result.pages.map((page) => page.rgba)).size === result.pages.length,
+    "har varaqa o'z piksel massiviga ega",
+  );
+  const last = inks[inks.length - 1];
+  assert(
+    last > 0 && last < inks[0] / 20,
+    `oxirgi varaqada faqat o'z yozuvi bor — oldingilarning siyohi qo'shilmagan (${inks.join(", ")})`,
+  );
+}
+
 async function main(): Promise<void> {
   await mkdir(OUT_DIR, { recursive: true });
 
@@ -761,6 +792,7 @@ async function main(): Promise<void> {
   await verifyPageSides();
   await verifyPagination();
   await verifySkipLines();
+  await verifyPagesIndependent();
   verifyLineRows();
 
   console.log(`\nNatijalar: ${OUT_DIR}`);
