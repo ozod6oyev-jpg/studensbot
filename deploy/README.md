@@ -465,7 +465,11 @@ server {
     root /opt/daftar-bot/dist;
     index index.html;
 
-    location / { try_files $uri $uri/ /index.html; }
+    location / {
+        # HTML har safar tekshiriladi — Telegram WebView eski sahifani keshdan ochmasin.
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ /index.html;
+    }
 
     location ~* \.(ttf|woff2?|js|css|png|svg)$ {
         expires 30d;
@@ -532,7 +536,11 @@ server {
     index index.html;
 
     # Studio sahifasi (Mini App ham shu yerdan ochiladi)
-    location / { try_files $uri $uri/ /index.html; }
+    location / {
+        # HTML har safar tekshiriladi — Telegram WebView eski sahifani keshdan ochmasin.
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ /index.html;
+    }
 
     # Mini App: natijani chatga qaytaradigan bot endpointi
     location /mini-app/ {
@@ -639,7 +647,11 @@ server {
     index index.html;
 
     # Sayt va Studio sahifasi (Mini App ham shu yerdan ochiladi)
-    location / { try_files $uri $uri/ /index.html; }
+    location / {
+        # HTML har safar tekshiriladi — Telegram WebView eski sahifani keshdan ochmasin.
+        add_header Cache-Control "no-cache" always;
+        try_files $uri $uri/ /index.html;
+    }
 
     # Mini App: natijani chatga qaytaradigan bot endpointi (bot `PORT`, standart 8080)
     location /mini-app/ {
