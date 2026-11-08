@@ -178,6 +178,46 @@ async function renderPage(
       }
     },
 
+    joined(items, connectors, width, x, baseline, size, alpha) {
+      // Butun so'z uchun bitta tebranish: harflar va ulovchilar bir-biridan
+      // ajralib qolmaydi (har harfga alohida tebranish ulanishni uzardi).
+      const dx = rng.signed() * jitterAmount;
+      const dy = rng.signed() * jitterAmount * 0.7 + lineState.slope * (x - textLeft) * 0.35 + lineState.offset;
+      const angle = rng.signed() * style.wobble * 0.02;
+      const scale = 1 + rng.signed() * style.wobble * 0.02;
+      const alphaMod = alpha * (1 - rng.next() * style.wobble * 0.12) * Math.min(1, Math.max(0.55, weight));
+      const anchorX = x + dx + width / 2;
+      const anchorY = baseline + dy - size * 0.3;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const place = (px: number, py: number) => {
+        const sx = anchorX + (px - anchorX) * scale;
+        const sy = anchorY + (py - anchorY) * scale;
+        const rx = sx - anchorX;
+        const ry = sy - anchorY;
+        const rotatedX = anchorX + rx * cos - ry * sin;
+        const rotatedY = anchorY + rx * sin + ry * cos;
+        return { x: rotatedX + shear * (baseline + dy - rotatedY), y: rotatedY };
+      };
+      for (const item of items) {
+        const handle = fontHas(primary, item.ch) ? primary : secondary && fontHas(secondary, item.ch) ? secondary : undefined;
+        const contours = handle ? glyphContours(handle, item.ch) : null;
+        if (!contours) {
+          if (hasSymbol(item.ch)) sink.symbol(item.ch, x + item.x, baseline, size, alpha);
+          continue;
+        }
+        pushInk(
+          contours.map((contour) =>
+            contour.map((point) => place(x + dx + item.x + point.x * size * stretch, baseline + dy + point.y * size)),
+          ),
+          alphaMod,
+        );
+      }
+      for (const contour of connectors) {
+        pushInk([contour.map((point) => place(x + dx + point.x, baseline + dy + point.y))], alphaMod);
+      }
+    },
+
     line(x1, y1, x2, y2, thickness, alpha) {
       pushContours([thickLine(x1, y1, x2, y2, thickness)], alpha);
     },

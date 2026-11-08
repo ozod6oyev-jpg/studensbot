@@ -46,6 +46,8 @@ export interface HandSpec {
 export interface HandVariant {
   char: string;
   source: "alphabet" | "word";
+  /** Qaysi so'zdan olingan (tekshirish va hisobot uchun). */
+  from?: string;
   initial: boolean;
   final: boolean;
   prev?: string;
@@ -70,6 +72,53 @@ export interface HandReport {
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
+}
+
+/** Shakl «imzosi»: piksellar ramkasi 16×16 to'rga kichraytirilib, silliqlangan. */
+const SIG = 16;
+function signature(xs: ArrayLike<number>, ys: ArrayLike<number>): Float32Array | null {
+  if (xs.length < 8) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < xs.length; i += 1) {
+    if (xs[i] < minX) minX = xs[i];
+    if (xs[i] > maxX) maxX = xs[i];
+    if (ys[i] < minY) minY = ys[i];
+    if (ys[i] > maxY) maxY = ys[i];
+  }
+  const w = Math.max(1, maxX - minX + 1);
+  const h = Math.max(1, maxY - minY + 1);
+  const grid = new Float32Array(SIG * SIG);
+  for (let i = 0; i < xs.length; i += 1) {
+    const gx = Math.min(SIG - 1, Math.floor(((xs[i] - minX) / w) * SIG));
+    const gy = Math.min(SIG - 1, Math.floor(((ys[i] - minY) / h) * SIG));
+    grid[gy * SIG + gx] += 1;
+  }
+  // 3×3 silliqlash (kichik siljishlarga chidamli bo'lsin).
+  const out = new Float32Array(SIG * SIG);
+  for (let y = 0; y < SIG; y += 1) for (let x = 0; x < SIG; x += 1) {
+    let sum = 0;
+    for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < SIG && ny < SIG) sum += grid[ny * SIG + nx];
+    }
+    out[y * SIG + x] = sum;
+  }
+  let norm = 0;
+  for (const v of out) norm += v * v;
+  norm = Math.sqrt(norm) || 1;
+  for (let i = 0; i < out.length; i += 1) out[i] /= norm;
+  return out;
+}
+
+function similarity(a: Float32Array | null, b: Float32Array | null): number {
+  if (!a || !b) return 0;
+  let dot = 0;
+  for (let i = 0; i < a.length; i += 1) dot += a[i] * b[i];
+  return dot;
 }
 
 /** Piksellar to'plamidan konturlar (shrift birligida). */
@@ -160,6 +209,8 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
   const pen = Math.max(2, spacing * 0.07);
 
   const variants: HandVariant[] = [];
+  /** Alifbodagi har harfning shakl imzosi va o'lchamlari (so'z bo'laklarini tekshirish uchun). */
+  const reference = new Map<string, { sig: Float32Array | null; top: number; depth: number; width: number; ink: number }>();
 
   // Alifbo variantlari: asosiy bo'lak va uning ustidagi/ostidagi belgilar (nuqta, yoy).
   for (const item of alphabetItems) {
@@ -179,6 +230,13 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
     const left = Math.min(...xs);
     const right = Math.max(...xs);
     const base = item.baseline((left + right) / 2);
+    reference.set(chars[0], {
+      sig: signature(xs, ys),
+      top: base - Math.min(...ys),
+      depth: Math.max(0, Math.max(...ys) - base),
+      width: right - left + 1,
+      ink: xs.length,
+    });
     const toUnits = (x: number, y: number) => ({ x: units(x - left) + 30, y: units(base - y) });
     const contours = contoursFrom(xs, ys, toUnits);
     if (contours.length === 0) continue;
@@ -212,6 +270,7 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
       if (labels[k]) wordItems.push({ label: labels[k], token, baseline: ruleY(line.rule, (token.minX + token.maxX) / 2) });
     });
   });
+  const rejected: string[] = [];
   const slant = estimateSlant(wordItems.map((item) => wordPixels(item.token.blobs, width, item.baseline)));
   const t = Math.tan(slant);
 
@@ -236,10 +295,60 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
     }
     const base = bottoms.length ? median(bottoms) : item.baseline;
 
+    // Kesim xato tushganda bir harf qo'shnisini «yutadi»: qo'shni bo'lak juda
+    // kichik (siyohsiz) chiqadi. Bunday bo'lakning qo'shnilari ham ishonchsiz.
+    const tiny = pieces.map((piece) => {
+      const ref = reference.get(piece.char);
+      return ref ? piece.indices.length / ref.ink < 0.45 : piece.indices.length === 0;
+    });
     pieces.forEach((piece, k) => {
       if (piece.indices.length === 0) return;
+      if ((tiny[k - 1] || tiny[k + 1]) && reference.has(piece.char)) {
+        rejected.push(`${item.label}:${piece.char}(qo'shni)`);
+        return;
+      }
       const xs = piece.indices.map((i) => pixels.xs[i]);
       const ys = piece.indices.map((i) => pixels.ys[i]);
+      // Bo'lakni alifbodagi o'sha harf bilan solishtiramiz: kesim noto'g'ri
+      // tushgan (chala yoki qo'shni harf aralashgan) bo'lak tashlanadi —
+      // aks holda u boshqa so'zlarda ham noto'g'ri harf bo'lib chiqardi.
+      const ref = reference.get(piece.char);
+      if (ref) {
+        // Ulovchi dumlarni chetlab, harfning o'zi solishtiriladi.
+        const inner = piece.indices.filter((i) => {
+          const sx = pixels.xs[i] + (base - pixels.ys[i]) * t;
+          return sx > piece.left + pen * 1.2 && sx < piece.right - pen * 1.2;
+        });
+        // Tor harflarda (i, l) dumlardan keyin deyarli hech narsa qolmaydi —
+        // ularda butun bo'lak solishtiriladi.
+        const usable = inner.length >= piece.indices.length * 0.45 ? inner : piece.indices;
+        const sig = signature(
+          usable.map((i) => pixels.xs[i]),
+          usable.map((i) => pixels.ys[i]),
+        );
+        const score = similarity(sig, ref.sig);
+        const top = base - Math.min(...ys);
+        const depth = Math.max(0, Math.max(...ys) - base);
+        const heightOk = top > ref.top * 0.5 && top < ref.top * 1.9 + pen;
+        // Harfning o'zi (dumlarsiz) kengligi va siyoh miqdori alifbodagiga yaqin
+        // bo'lishi kerak: chala bo'lak («s» o'rniga chiziqcha) va ikki harf
+        // aralashgan bo'lak («l» o'rniga «li») shu yerda ushlanadi.
+        let innerMin = Infinity;
+        let innerMax = -Infinity;
+        for (const i of usable) {
+          if (pixels.xs[i] < innerMin) innerMin = pixels.xs[i];
+          if (pixels.xs[i] > innerMax) innerMax = pixels.xs[i];
+        }
+        const widthRatio = (innerMax - innerMin + 1 + (usable === inner ? pen * 2.4 : 0)) / ref.width;
+        const inkRatio = piece.indices.length / ref.ink;
+        const sizeOk = widthRatio > 0.6 && widthRatio < 1.75 && inkRatio > 0.55 && inkRatio < 2.1;
+        // Dum faqat keskin farq qilsa (alifboda bor, bo'lakda yo'q yoki aksincha).
+        const depthOk = !(ref.depth > xHeightPx * 0.6 && depth < xHeightPx * 0.25) && !(ref.depth < xHeightPx * 0.2 && depth > xHeightPx * 0.7);
+        if (score < 0.64 || !heightOk || !depthOk || !sizeOk) {
+          rejected.push(`${item.label}:${piece.char}(${score.toFixed(2)} w${widthRatio.toFixed(2)} i${inkRatio.toFixed(2)})`);
+          return;
+        }
+      }
       // Asosiy chiziqdagi chap kesim — harfning boshlanish nuqtasi.
       const origin = piece.left;
       const toUnits = (x: number, y: number) => ({ x: units(x - origin), y: units(base - y) });
@@ -263,6 +372,7 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
       variants.push({
         char: piece.char,
         source: "word",
+        from: item.label,
         initial: k === 0,
         final: k === pieces.length - 1,
         prev: pieces[k - 1]?.char,
@@ -275,6 +385,7 @@ export function extractHand(source: SampleImage, spec: HandSpec): HandReport {
     });
   }
 
+  if (rejected.length > 0) warnings.push(`mos kelmagan bo'laklar tashlandi: ${rejected.join(" ")}`);
   const counts: Record<string, number> = {};
   for (const variant of variants) counts[variant.char] = (counts[variant.char] ?? 0) + 1;
   return { variants, counts, slantDeg: (slant * 180) / Math.PI, xHeightPx, warnings };

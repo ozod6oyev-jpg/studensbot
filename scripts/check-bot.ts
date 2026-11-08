@@ -24,6 +24,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FONT_LIBRARY } from "../src/lib/handwriting/fonts.generated";
 import { PNG } from "pngjs";
 import { fontDisplayName } from "../src/lib/handwriting/names";
 import { samplePhoto } from "./sample-photo";
@@ -637,7 +638,7 @@ async function main(): Promise<void> {
     const sheet = mock.photos[mock.photos.length - 1];
     assert(sheet.bytes.subarray(0, 8).equals(PNG_SIGNATURE), "shriftlar ro'yxati rasm ko'rinishida keldi");
     assert(
-      sheet.caption.includes("1-sahifa") && sheet.caption.includes("39 shrift"),
+      sheet.caption.includes("1-sahifa") && sheet.caption.includes(`${FONT_LIBRARY.length} shrift`),
       `rasm izohida sahifa va shrift soni bor: "${sheet.caption.split("\n")[0]}"`,
     );
     const sheetKeys = keyboardLabels(sheet.markup);

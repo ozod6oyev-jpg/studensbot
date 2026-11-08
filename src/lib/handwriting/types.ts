@@ -209,6 +209,20 @@ export interface InkSink {
   strokes(strokes: StrokePath[], x: number, baseline: number, size: number, alpha: number): void;
   /** Yupqa to'g'ri chiziq (kasr chizig'i, ustki chiziq). */
   line(x1: number, y1: number, x2: number, y2: number, thickness: number, alpha: number): void;
+  /**
+   * Ulangan so'z: harflar va ular orasidagi ulovchi chiziqlar bitta qalam
+   * harakati kabi (yagona tebranish bilan) chiziladi. `items[].x` va
+   * `connectors` — so'z boshiga va asosiy chiziqqa nisbatan piksel.
+   */
+  joined(
+    items: { ch: string; x: number }[],
+    connectors: Contour[],
+    width: number,
+    x: number,
+    baseline: number,
+    size: number,
+    alpha: number,
+  ): void;
 }
 
 /** Matn qatoridagi eng kichik joylashtiriladigan bo'lak (so'z, bo'shliq yoki formula). */

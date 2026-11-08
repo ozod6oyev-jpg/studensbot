@@ -38,6 +38,7 @@ export interface FontLibraryEntry {
 export const FALLBACK_FONT_ID = "caveat";
 
 export const FONT_LIBRARY: FontLibraryEntry[] = [
+  { id: "ozbekyozma", label: "O'zbek yozma — o'zbek qo'l yozuvi", family: "O'zbek yozma", file: "uz-ozbekyozma.ttf", category: "ozbek", cyrillic: false, latin: false, mathScore: 0, sizeScale: 0.75, inkDensity: 0.0328, license: "ozbekyozma.txt" },
   { id: "indieflower", label: "Indie Flower — bolalar yozuvi", family: "Indie Flower", file: "IndieFlower-Regular.ttf", category: "bolalar", cyrillic: false, latin: true, mathScore: 32, sizeScale: 0.861, inkDensity: 0.0542, license: "indieflower.txt" },
   { id: "pangolin", label: "Pangolin — bolalar yozuvi", family: "Pangolin", file: "Pangolin-Regular.ttf", category: "bolalar", cyrillic: true, latin: true, mathScore: 52, sizeScale: 0.75, inkDensity: 0.121, license: "pangolin.txt" },
   { id: "architectsdaughter", label: "Architects Daughter — texnik yozuv", family: "Architects Daughter", file: "ArchitectsDaughter-Regular.ttf", category: "bosma", cyrillic: false, latin: true, mathScore: 16, sizeScale: 0.75, inkDensity: 0.0816, license: "architectsdaughter.txt" },

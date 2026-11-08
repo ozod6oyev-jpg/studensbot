@@ -2,6 +2,7 @@ import { fontHas, glyphAdvance, kern, type HandwritingFont } from "./font";
 import { parseMathAtom, parseScript, wrapScript, type MathContext, type MathFont } from "./math";
 import { pageSizeFor } from "./options";
 import { hasSymbol, symbolAdvance } from "./pen";
+import { handIndex, layoutJoinedWord } from "./joins";
 import type { PaperLayout } from "./paper";
 import type { Atom, NotebookStyle } from "./types";
 
@@ -134,6 +135,25 @@ function isSpaceAtom(atom: Atom, ctx: BuildContext): boolean {
 
 /** So'zni bitta atomga aylantiradi: kerning, ikkilamchi shrift, matematik belgi. */
 function makeWordAtom(word: string, ctx: BuildContext): Atom | null {
+  // Qo'lyozma namunasidan yasalgan shrift: harflar so'z ichida ulab yoziladi.
+  const index = handIndex(ctx.primary);
+  if (index) {
+    const sizeX = ctx.size * ctx.stretch * ctx.tracking;
+    const joined = layoutJoinedWord(word, index, sizeX, ctx.size, (ch) => {
+      const resolved = resolveChar(ch, ctx);
+      return resolved ? advanceOf(resolved, ctx) : 0;
+    });
+    if (joined.items.length === 0) return null;
+    return {
+      width: joined.width,
+      ascent: 0.74 * ctx.size,
+      descent: 0.26 * ctx.size,
+      render(sink, x, baseline, alpha) {
+        sink.joined(joined.items, joined.connectors, joined.width, x, baseline, ctx.size, alpha);
+      },
+    };
+  }
+
   interface Part extends ResolvedChar {
     x: number;
   }

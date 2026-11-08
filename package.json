@@ -23,7 +23,8 @@
     "check:deploy": "bun scripts/check-deploy.ts",
     "font:template": "bun scripts/uzbek-font-template.ts",
     "font:make": "bun scripts/make-uzbek-font.ts",
-    "check:uzfont": "bun scripts/check-uzbek-font.ts"
+    "check:uzfont": "bun scripts/check-uzbek-font.ts",
+    "hand:make": "bun scripts/make-hand-font.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

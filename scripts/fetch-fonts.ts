@@ -271,7 +271,10 @@ async function main(): Promise<void> {
     }
 
     const measured = measure(font);
-    if (measured.latin < 0.9) {
+    // Qo'lyozma namunasidan yasalgan shriftda hozircha faqat kichik harflar
+    // bo'lishi mumkin (bosh harf va raqamlar zaxira shriftdan olinadi).
+    const lowercase = coverage(font, "abcdefghijklmnopqrstuvxyz");
+    if (candidate.local ? lowercase < 0.9 : measured.latin < 0.9) {
       skipped.push(`${id} (lotin qamrovi past: ${(measured.latin * 100).toFixed(0)}%)`);
       continue;
     }
