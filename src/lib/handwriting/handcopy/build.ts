@@ -15,6 +15,7 @@
  * yuklaydi, dvigatel esa nomlardan ulanish qoidalarini o'qib, harflarni ulaydi.
  */
 import * as opentype from "opentype.js";
+import { glyphContours, type HandwritingFont } from "../font";
 import { chaikin, simplify, traceContours } from "../glyph-extract";
 import type { SampleImage } from "../sample";
 import { prepare, rotateImage, ruleOrientation } from "./prepare";
@@ -444,4 +445,53 @@ export function buildHandFont(report: HandReport, familyName: string): Uint8Arra
     glyphs,
   });
   return new Uint8Array(font.toArrayBuffer());
+}
+
+/**
+ * Namunada yozilmagan belgilarni (bosh harflar, raqamlar, tinish belgilari)
+ * boshqa yozma shriftdan («donor», masalan Marck Script — maktab yozma harflari
+ * uslubi) qo'shadi. Belgilar namunadagi x-balandlikka moslab o'lchanadi:
+ * shunda bosh harf kichik harflar yonida o'z o'lchamida turadi va (alifbo
+ * varianti sifatida) keyingi harfga ulanadi.
+ */
+export function addDonorGlyphs(report: HandReport, donor: HandwritingFont, chars: string[]): string[] {
+  const have = new Set(report.variants.map((variant) => variant.char));
+  const xTop = (() => {
+    const contours = glyphContours(donor, "x");
+    let top = 0;
+    for (const contour of contours ?? []) for (const p of contour) top = Math.min(top, p.y);
+    return -top || 0.4;
+  })();
+  const scale = (HAND_X_HEIGHT / 1000) / xTop;
+  const added: string[] = [];
+  for (const ch of chars) {
+    if (have.has(ch)) continue;
+    const contours = glyphContours(donor, ch);
+    if (!contours) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const contour of contours) for (const p of contour) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+    }
+    // Em (y pastga) → shrift birligi (y yuqoriga), chap chetda 30 birlik.
+    const toUnits = (p: Point): Point => ({
+      x: Math.round((p.x - minX) * 1000 * scale) + 30,
+      y: Math.round(-p.y * 1000 * scale),
+    });
+    report.variants.push({
+      char: ch,
+      source: "alphabet",
+      from: "donor",
+      initial: true,
+      final: true,
+      contours: contours.map((contour) => contour.map(toUnits)),
+      advance: Math.round((maxX - minX) * 1000 * scale) + 60,
+      entry: null,
+      exit: null,
+    });
+    report.counts[ch] = 1;
+    added.push(ch);
+  }
+  return added;
 }

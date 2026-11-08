@@ -17,7 +17,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildHandFont, extractHand } from "../src/lib/handwriting/handcopy/build";
+import { addDonorGlyphs, buildHandFont, extractHand } from "../src/lib/handwriting/handcopy/build";
+import { parseFont } from "../src/lib/handwriting/font";
 import { decodeSampleImage } from "../src/lib/handwriting/image";
 import { renderNotebook } from "../src/lib/handwriting/render";
 import { FALLBACK_FONT_ID, fontEntry } from "../src/lib/handwriting/fonts.generated";
@@ -35,6 +36,8 @@ const name = option("name");
 const alphabet = (option("alphabet") ?? "").split("|").map((line) => line.trim()).filter(Boolean);
 const words = (option("words") ?? "").split("|").map((line) => line.trim()).filter(Boolean);
 const replace = args.includes("--replace");
+// Namunada yo'q belgilar (bosh harflar, raqamlar) shu shriftdan olinadi.
+const donorId = option("donor") ?? "marckscript";
 const photo = args.find((arg) => !arg.startsWith("--"));
 
 function fail(message: string): never {
@@ -63,12 +66,23 @@ for (const warning of report.warnings) console.log(`  ⚠️ ${warning}`);
 const missing = [..."abdefghijklmnopqrstuvxyz"].filter((ch) => !report.counts[ch]);
 if (missing.length > 0) fail(`harflar topilmadi: ${missing.join(" ")}`);
 
+const donorEntry = fontEntry(donorId);
+let donorNote = "";
+if (donorEntry) {
+  const donor = parseFont(donorId, new Uint8Array(await readFile(new URL(`../src/assets/fonts/${donorEntry.file}`, import.meta.url))));
+  const added = addDonorGlyphs(report, donor, [..."ABCDEFGHIJKLMNOPQRSTUVWXYZŎĞcw0123456789.,!?:;-()\"+=/%«»"]);
+  if (added.length > 0) {
+    console.log(`  + ${donorEntry.family} dan: ${added.join("")}`);
+    donorNote = `\nNamunada yozilmagan belgilar (${added.join("")}) ${donorEntry.family} shriftidan olingan\n(SIL Open Font License 1.1; litsenziya: licenses/${donorId}.txt). Shu sababli shrift\nOFL 1.1 asosida tarqatiladi; asl «${donorEntry.family}» nomi ishlatilmaydi.\n`;
+  }
+}
+
 const file = `uz-${id}.ttf`;
 const ttf = buildHandFont(report, `${name} Uzbek Hand`);
 await writeFile(new URL(`../src/assets/fonts/${file}`, import.meta.url), ttf);
 await writeFile(
   new URL(`../src/assets/fonts/licenses/${id}.txt`, import.meta.url),
-  `${name} — o'zbek qo'l yozuvi (ulangan yozuv).\n\nShrift ${name} qo'l yozuvi namunasidan yasalgan va egasining roziligi bilan\nfaqat Student Daftari loyihasida ishlatiladi.\nYasalgan sana: ${new Date().toISOString().slice(0, 10)}\n`,
+  `${name} — o'zbek qo'l yozuvi (ulangan yozuv).\n\nShrift ${name} qo'l yozuvi namunasidan yasalgan va egasining roziligi bilan\nfaqat Student Daftari loyihasida ishlatiladi.\nYasalgan sana: ${new Date().toISOString().slice(0, 10)}\n${donorNote}`,
 );
 const listUrl = new URL("../src/assets/fonts/local-fonts.json", import.meta.url);
 const list: { id: string; file: string; label: string }[] = existsSync(listUrl) ? JSON.parse(await readFile(listUrl, "utf8")) : [];
@@ -85,7 +99,7 @@ const fallback = fontEntry(FALLBACK_FONT_ID);
 const fonts: Record<string, Uint8Array> = { [id]: ttf };
 if (fallback) fonts[FALLBACK_FONT_ID] = new Uint8Array(await readFile(new URL(`../src/assets/fonts/${fallback.file}`, import.meta.url)));
 const preview = await renderNotebook({
-  text: `${words.join("\n")}\n\nbugun maktabda oʻqituvchi bizga\nyangi dars oʻtdi, gʻoyat qiziq edi.`,
+  text: `${words.join("\n")}\n\nBugun maktabda Oʻqituvchi bizga\nyangi dars oʻtdi, gʻoyat qiziq edi.\nToshkent, Samarqand va Buxoro — 2024-yil 5-sentyabr.\nAziz, Dilnoza, Gʻayrat, Malika, Nodir, Ulugʻbek, Zarina.`,
   style: { font: id, paper: "lined", pageFormat: "notebook", fontSize: 46 },
   fonts,
 });

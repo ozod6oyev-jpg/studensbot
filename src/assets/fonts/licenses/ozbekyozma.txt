@@ -3,3 +3,7 @@ O'zbek yozma — o'zbek qo'l yozuvi (ulangan yozuv).
 Shrift O'zbek yozma qo'l yozuvi namunasidan yasalgan va egasining roziligi bilan
 faqat Student Daftari loyihasida ishlatiladi.
 Yasalgan sana: 2026-11-08
+
+Namunada yozilmagan belgilar (ABCDEFGHIJKLMNOPQRSTUVWXYZŎĞw0123456789,!?:;-()"+=/%«») Marck Script shriftidan olingan
+(SIL Open Font License 1.1; litsenziya: licenses/marckscript.txt). Shu sababli shrift
+OFL 1.1 asosida tarqatiladi; asl «Marck Script» nomi ishlatilmaydi.

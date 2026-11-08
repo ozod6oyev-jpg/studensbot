@@ -218,13 +218,9 @@ export function uzbekLigatures(word: string, index: HandIndex): string[] {
     const ch = chars[i];
     const next = chars[i + 1];
     if (next && APOSTROPHE.test(next)) {
-      if ((ch === "o" || ch === "O") && index.glyphs.has("ŏ") && ch === "o") {
-        out.push("ŏ");
-        i += 1;
-        continue;
-      }
-      if (ch === "g" && index.glyphs.has("ğ")) {
-        out.push("ğ");
+      const breve = ({ o: "ŏ", g: "ğ", O: "Ŏ", G: "Ğ" } as Record<string, string>)[ch];
+      if (breve && index.glyphs.has(breve)) {
+        out.push(breve);
         i += 1;
         continue;
       }
