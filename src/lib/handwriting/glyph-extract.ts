@@ -323,7 +323,7 @@ function cellInk(gray: Gray, h: number[], cell: TemplateCell): CellInk {
  * Har bir qirra «siyoh o'ng tomonda» yo'nalishida olinadi — shu sababli tashqi
  * kontur va teshiklar (o, a, b dagi) avtomatik qarama-qarshi yo'nalishda bo'ladi.
  */
-function traceContours(mask: Uint8Array, width: number, height: number): Point[][] {
+export function traceContours(mask: Uint8Array, width: number, height: number): Point[][] {
   const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && mask[y * width + x] === 1;
   const key = (x: number, y: number) => y * (width + 1) + x;
   const edges = new Map<number, { to: Point; used: boolean }[]>();
@@ -378,7 +378,7 @@ function traceContours(mask: Uint8Array, width: number, height: number): Point[]
 }
 
 /** Chaikin silliqlash (zinapoyali piksel qirralarini egri chiziqqa aylantiradi). */
-function chaikin(points: Point[], rounds: number): Point[] {
+export function chaikin(points: Point[], rounds: number): Point[] {
   let current = points;
   for (let round = 0; round < rounds; round += 1) {
     const next: Point[] = [];
@@ -394,7 +394,7 @@ function chaikin(points: Point[], rounds: number): Point[] {
 }
 
 /** Ramer–Douglas–Peucker soddalashtirish (yopiq kontur uchun). */
-function simplify(points: Point[], epsilon: number): Point[] {
+export function simplify(points: Point[], epsilon: number): Point[] {
   if (points.length < 8) return points;
   const rdp = (list: Point[]): Point[] => {
     if (list.length < 3) return list;
