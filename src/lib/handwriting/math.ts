@@ -18,6 +18,8 @@ export interface MathFont {
 export interface MathContext {
   font: MathFont;
   warnings: Set<string>;
+  /** Katak daftarda katak o'lchami (piksel) — jadval chiziqlari kataklarga tushadi. */
+  cell?: number;
 }
 
 const LATEX_NAMES: Record<string, string> = {
@@ -442,6 +444,74 @@ function gridAtom(cells: Atom[][], size: number, align: "center" | "left", colum
   };
 }
 
+/**
+ * Chegara chiziqli jadval (`tabular`, `array` — `{|c|l|r|}` va `\\hline`).
+ *
+ * Katak daftarda (`cell` > 0) ustunlar kengligi va qator balandligi katakka
+ * karrali qilinadi: jadval chiziqlari daftar kataklari ustidan o'tadi.
+ */
+function tableAtom(
+  cells: Atom[][],
+  size: number,
+  aligns: ("l" | "c" | "r")[],
+  vlines: Set<number>,
+  hlines: Set<number>,
+  cell: number,
+): Atom {
+  const columns = Math.max(aligns.length, ...cells.map((row) => row.length));
+  const pad = 0.28 * size;
+  const snap = (value: number) => (cell > 0 ? Math.max(cell, Math.ceil(value / cell - 0.05) * cell) : value);
+  const widths = Array.from({ length: columns }, (_, c) =>
+    snap(Math.max(0.6 * size, ...cells.map((row) => row[c]?.width ?? 0)) + pad * 2),
+  );
+  const rowHeights = cells.map((row) =>
+    snap(Math.max(0.62 * size, ...row.map((item) => item.ascent)) + Math.max(0.22 * size, ...row.map((item) => item.descent)) + pad),
+  );
+  const width = widths.reduce((a, b) => a + b, 0);
+  const total = rowHeights.reduce((a, b) => a + b, 0);
+  // Jadval tepasi katak chizig'iga tushishi uchun (asosiy chiziq katak chizig'ida)
+  // yuqori qism katakka karrali.
+  const ascent = cell > 0 ? Math.ceil((total / 2 + AXIS * size) / cell) * cell : total / 2 + AXIS * size;
+  const descent = total - ascent;
+  return {
+    width,
+    ascent,
+    descent,
+    render(sink, x, baseline, alpha) {
+      const top = baseline - ascent;
+      const pen = Math.max(1.2, 0.05 * size);
+      let y = top;
+      cells.forEach((row, r) => {
+        const height = rowHeights[r];
+        // Qator ichidagi asosiy chiziq: pastki chegaradan biroz yuqorida.
+        const rowBaseline = y + height - Math.max(0.22 * size, ...row.map((item) => item.descent)) - pad / 2;
+        let cx = x;
+        for (let c = 0; c < columns; c += 1) {
+          const item = row[c];
+          if (item) {
+            const align = aligns[c] ?? "c";
+            const offset = align === "l" ? pad * 1.5 : align === "r" ? widths[c] - pad * 1.5 - item.width : (widths[c] - item.width) / 2;
+            item.render(sink, cx + offset, rowBaseline, alpha);
+          }
+          cx += widths[c];
+        }
+        y += height;
+      });
+      // Gorizontal chiziqlar: \hline qayerda bo'lsa (r — shu qator tepasida).
+      let edge = top;
+      for (let r = 0; r <= cells.length; r += 1) {
+        if (hlines.has(r)) sink.line(x, edge, x + width, edge, pen, alpha);
+        edge += rowHeights[r] ?? 0;
+      }
+      let vx = x;
+      for (let c = 0; c <= columns; c += 1) {
+        if (vlines.has(c)) sink.line(vx, top, vx, top + total, pen, alpha);
+        vx += widths[c] ?? 0;
+      }
+    },
+  };
+}
+
 /** Ustki belgi: kesma (`\overline{AB}`), vektor strelkasi, qalpoqcha, nuqta. */
 function accentAtom(body: Atom, kind: string, size: number): Atom {
   const gap = 0.06 * size;
@@ -590,10 +660,30 @@ function parseEnvironment(
   }
   if (end === -1) return null;
   let body = src.slice(index, end);
-  // `array` / `tabular` ustun tavsifi: `{cc}`, `{l|r}` — tashlanadi.
+  // `array` / `tabular` ustun tavsifi: `{|c|l|r|}` — tekislash va vertikal chiziqlar.
+  let spec: string | null = null;
   if ((env === "array" || env === "tabular") && body.trimStart().startsWith("{")) {
     const group = rawGroup(body, 0);
-    if (group) body = body.slice(group.next);
+    if (group) {
+      spec = group.text;
+      body = body.slice(group.next);
+    }
+  }
+  // \hline — qaysi qator chegarasida gorizontal chiziq borligi.
+  const hlines = new Set<number>();
+  {
+    let rowIndex = 0;
+    let braces = 0;
+    for (let k = 0; k < body.length; k += 1) {
+      if (body[k] === "{") braces += 1;
+      else if (body[k] === "}") braces -= 1;
+      else if (body.startsWith("\\hline", k)) hlines.add(rowIndex);
+      else if (body[k] === "\\" && body[k + 1] === "\\" && braces === 0) {
+        rowIndex += 1;
+        k += 1;
+      }
+    }
+    body = body.replace(/\\hline/g, "");
   }
   // Qatorlar va kataklarni ajratish (ichki guruhlar ichidagi `&` hisoblanmaydi).
   const rows: string[][] = [[""]];
@@ -627,6 +717,19 @@ function parseEnvironment(
       }),
     );
   if (cells.length === 0) return null;
+  if (spec !== null && (spec.includes("|") || hlines.size > 0 || env === "tabular")) {
+    const aligns: ("l" | "c" | "r")[] = [];
+    const vlines = new Set<number>();
+    for (const ch of spec.replace(/\s+/g, "")) {
+      if (ch === "|") vlines.add(aligns.length);
+      else if (ch === "l" || ch === "c" || ch === "r") aligns.push(ch);
+      else if (ch === "p") aligns.push("l");
+    }
+    // Oxirgi qatordan keyingi \hline — jadval pastki chegarasi.
+    const rowsCount = cells.length;
+    const lines = new Set([...hlines].map((r) => Math.min(r, rowsCount)));
+    return { atom: tableAtom(cells, size, aligns, vlines, lines, ctx.cell ?? 0), next: end + endTag.length };
+  }
   const isCases = env === "cases" || env === "system" || env === "aligned" || env === "align" || env === "align*";
   const grid = gridAtom(cells, size, isCases ? "left" : "center", isCases ? 0.4 : 0.7);
   const next = end + endTag.length;

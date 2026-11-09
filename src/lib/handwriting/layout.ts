@@ -438,7 +438,7 @@ export function layoutText(options: LayoutOptions): LayoutResult {
     size: style.fontSize * (options.sizeScale ?? 1),
     mathMode: style.mathMode,
     warnings,
-    math: { font: mathFont, warnings },
+    math: { font: mathFont, warnings, cell: style.paper === "grid" ? gridCell(style) : 0 },
     spaceAtoms: new WeakSet(),
     textAtoms: new WeakSet(),
     commaSpaces: new WeakSet(),
@@ -472,8 +472,22 @@ export function layoutText(options: LayoutOptions): LayoutResult {
           )
         : built;
     const lines = wrapAtoms(atoms, maxWidth, buildCtx);
-    if (lines.length === 0) allLines.push({ atoms: [], words: 0 });
-    else allLines.push(...lines);
+    if (lines.length === 0) {
+      allLines.push({ atoms: [], words: 0 });
+      continue;
+    }
+    // Baland ifoda (matritsa, sistema, jadval, ko'p qavatli kasr) bir nechta
+    // qatorni egallaydi: uning ustida va ostida kerakli miqdorda bo'sh qator
+    // qoldiriladi — aks holda u qo'shni qatorlar yozuvi ustiga chiqib ketardi.
+    for (const line of lines) {
+      const ascent = Math.max(0, ...line.atoms.map((placed) => placed.atom.ascent));
+      const descent = Math.max(0, ...line.atoms.map((placed) => placed.atom.descent));
+      const above = Math.max(0, Math.ceil((ascent - style.lineGap * 0.98) / style.lineGap));
+      const below = Math.max(0, Math.ceil((descent - style.lineGap * 0.3) / style.lineGap));
+      for (let k = 0; k < above; k += 1) allLines.push({ atoms: [], words: 0 });
+      allLines.push(line);
+      for (let k = 0; k < below; k += 1) allLines.push({ atoms: [], words: 0 });
+    }
   }
 
   const lineGap = style.lineGap;

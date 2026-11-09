@@ -787,7 +787,7 @@ async function verifyLatexMath(): Promise<void> {
   const fonts = await loadFonts();
   const primary = parseFont(FALLBACK_FONT_ID, fonts[FALLBACK_FONT_ID]);
   const style = { ...DEFAULT_STYLE, mathMode: true, paper: "lined" as const };
-  const lineOf = (text: string) => layoutText({ text, style, primary }).lines[0];
+  const lineOf = (text: string) => layoutText({ text, style, primary }).lines.find((line) => line.atoms.length > 0);
   const height = (text: string) => {
     const atoms = lineOf(text)?.atoms ?? [];
     return {

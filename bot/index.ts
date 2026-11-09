@@ -85,6 +85,7 @@ import {
   type SideTextMeasure,
 } from "../src/lib/handwriting/notebook-text";
 import { decodeSampleImage, shrinkImage } from "../src/lib/handwriting/image";
+import { readTableFile, toTabular } from "../src/lib/handwriting/table-import";
 import { analyzeSample, mergeProfiles, sampleQuality, type SampleProfile } from "../src/lib/handwriting/sample";
 import {
   MAX_STYLES_PER_CHAT,
@@ -2365,8 +2366,9 @@ function writeStyle(chatId: number, notebook: Notebook, sideIndex: number): Note
 async function writeToNotebook(
   chatId: number,
   rawText: string,
-  options: { quiet?: boolean } = {},
+  options: { quiet?: boolean; raw?: boolean } = {},
 ): Promise<WriteOutcome> {
+  // `raw` — jadval kabi uzun tuzilma: belgilar chegarasi bilan kesilmaydi.
   // `quiet` — Mini App'dagi «Daftarga saqlash»: yozuv daftarga tushadi, lekin
   // chatga hech narsa (bet rasmlari, izohlar) yuborilmaydi — natijani
   // foydalanuvchi Mini App'ning o'zida ko'radi.
@@ -2383,12 +2385,12 @@ async function writeToNotebook(
     return { ok: false, sides: [], leftover: rawText, reason: "Daftar tanlanmagan — avval daftarni tanlang." };
   }
 
-  const body = rawText.trim().slice(0, MAX_CHARS);
+  const body = rawText.trim().slice(0, options.raw ? MAX_CHARS * 5 : MAX_CHARS);
   if (body.length === 0) {
     await say(chatId, "Iltimos, matn yuboring — men uni daftarga yozib beraman. 📝", mainKeyboard());
     return { ok: false, sides: [], leftover: "", reason: "Matn bo'sh." };
   }
-  const cutNote = rawText.trim().length > MAX_CHARS ? rawText.trim().slice(MAX_CHARS) : "";
+  const cutNote = !options.raw && rawText.trim().length > MAX_CHARS ? rawText.trim().slice(MAX_CHARS) : "";
 
   // Yozish joyi tanlangan bo'lsa (✍️ Shu daftarga yozish → joy tanlash), matn
   // aynan shu betning shu qatoridan boshlab yoziladi.
@@ -2410,10 +2412,19 @@ async function writeToNotebook(
   let remaining = body;
   let index = Math.max(0, texts.length - 1);
 
+  // Jadval va ko'p qatorli formula (`\begin{…}`) — bo'linmas bo'lak: uni belgi
+  // chegarasidan kesib bo'lmaydi (LaTeX buzilardi). Sig'masa — butunlay
+  // keyingi betga o'tadi.
+  const atomic = /\\begin\{/.test(body);
   while (remaining.length > 0 && index < capacity && changes.size < MAX_SIDES_PER_MESSAGE) {
     const base = texts[index] ?? "";
     const candidate = base.trim().length > 0 ? `${base}\n${remaining}` : remaining;
     const fit = await fitToSingleSide(candidate, { style: writeStyle(chatId, notebook, index), fonts });
+    if (atomic && !fit.fitsEntirely) {
+      if (base.trim().length === 0) break; // bo'sh betga ham sig'madi
+      index += 1;
+      continue;
+    }
 
     if (fit.fitsEntirely) {
       changes.set(index, candidate);
@@ -4436,6 +4447,11 @@ async function processUpdate(update: TgUpdate): Promise<void> {
     await handleStyleSample(chatId, document.file_id);
     return;
   }
+  // Jadval fayli (Excel/CSV) — daftarga jadval bo'lib tushadi.
+  if (document && /\.(xlsx|xls|csv|tsv)$/i.test(document.file_name ?? "")) {
+    await handleTableFile(chatId, document.file_id, document.file_name ?? "jadval.csv");
+    return;
+  }
 
   if (typeof message.text !== "string") return;
   const text = message.text.trim();
@@ -4453,6 +4469,56 @@ async function processUpdate(update: TgUpdate): Promise<void> {
   if (isBareLink(text)) return;
 
   await writeToNotebook(chatId, text);
+}
+
+/**
+ * Excel/CSV jadvalini ochiq daftarga yozadi.
+ *
+ * Jadval betga sig'adigan bo'laklarga (qatorlar bo'yicha, sarlavha qatori har
+ * bo'lakda takrorlanadi) bo'linadi — har bo'lak alohida bo'linmas yozuv.
+ */
+async function handleTableFile(chatId: number, fileId: string, filename: string): Promise<void> {
+  const store = await books();
+  const activeId = rawSettings(chatId).notebookId;
+  const notebook = activeId ? store.get(activeId) : undefined;
+  if (!notebook || notebook.chatId !== chatId) {
+    await sendMessage(chatId, "📊 Jadvalni yozish uchun avval daftar tanlang — ✍️ Matn kiritish.", mainKeyboard());
+    return;
+  }
+  let rows: string[][];
+  try {
+    rows = readTableFile(await downloadTelegramFile(fileId), filename);
+  } catch (error) {
+    await sendMessage(chatId, `⚠️ Jadval o'qilmadi: ${(error as Error).message}`, mainKeyboard());
+    return;
+  }
+  if (rows.length === 0) {
+    await sendMessage(chatId, "⚠️ Jadval bo'sh — faylda ma'lumot topilmadi.", mainKeyboard());
+    return;
+  }
+  // Bo'laklarga ajratish: sarlavha + betga sig'adigan qatorlar.
+  const style = writeStyle(chatId, notebook, Math.max(0, notebook.sides.length - 1));
+  const fonts = await fontsFor(style);
+  const [header, ...data] = rows;
+  const chunks: string[][][] = [];
+  let current: string[][] = [];
+  for (const row of data.length > 0 ? data : [header]) {
+    const attempt = data.length > 0 ? [header, ...current, row] : [row];
+    const fit = await fitToSingleSide(toTabular(attempt), { style, fonts });
+    if (!fit.fitsEntirely && current.length > 0) {
+      chunks.push(data.length > 0 ? [header, ...current] : current);
+      current = [row];
+    } else current.push(row);
+  }
+  if (current.length > 0) chunks.push(data.length > 0 ? [header, ...current] : current);
+  await sendMessage(
+    chatId,
+    `📊 «${filename}»: ${rows.length} qator, ${Math.max(...rows.map((row) => row.length))} ustun — daftarga yozilmoqda${chunks.length > 1 ? ` (${chunks.length} bo'lak)` : ""}...`,
+  );
+  for (const chunk of chunks) {
+    const outcome = await writeToNotebook(chatId, toTabular(chunk), { raw: true });
+    if (!outcome.ok) break;
+  }
 }
 
 /** Xabar faqat havola(lar)dan iboratmi — ya'ni daftarga yozadigan matn yo'qmi. */
