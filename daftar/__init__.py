@@ -5,5 +5,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 """Loyiha ildizi (repozitoriya papkasi)."""
 
-FONT_DIR = ROOT / "src" / "assets" / "fonts"
-"""Qo'lyozma shriftlari papkasi. TypeScript kodi olib tashlanganda `assets/fonts` ga ko'chadi."""
+ASSETS = ROOT / "assets"
+FONT_DIR = ASSETS / "fonts"
+"""Qo'lyozma shriftlari: `<id>.ttf`, litsenziyalari — `licenses/<id>.txt`."""
+TEMPLATE_DIR = ASSETS / "templates"
+"""Foydalanuvchiga yuboriladigan shablonlar (qo'lyozma namunasi varaqasi)."""

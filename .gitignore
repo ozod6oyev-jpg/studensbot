@@ -1,27 +1,22 @@
-node_modules/
-dist/
-dist-ssr/
-.vite/
-*.tsbuildinfo
-
-# Maxfiy kalitlar
-.env
-.env.local
-.env.*.local
-
-# Botning ishlash paytida yaratadigan fayllari (chat sozlamalari, loglar)
-bot/data/
-
-# Muhit va muharrir fayllari
-.DS_Store
-.idea/
-.vscode/*
-!.vscode/extensions.json
-*.log
-
-# Python
+# Python muhiti va keshlar (qayta yaratiladi: uv sync)
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+
+# Maxfiy kalitlar
+.env
+.env.*
+
+# Ishlash paytida yaratiladigan ma'lumotlar (daftarlar bazasi, loglar) — faqat ildizdagi papka
+/data/
+*.log
+
+# Mahalliy ma'lumotnoma materiallar (shaxsiy qo'lyozma surati, skrinshotlar) — git'ga kirmaydi
+/reference/
+
+# Muharrir va tizim fayllari
+.DS_Store
+.idea/
+.vscode/
