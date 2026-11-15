@@ -158,11 +158,20 @@ class Pen:
         m.preRotate(math.degrees(angle), gx, gy)
         m.preScale(scale, scale, gx, gy)
         m.preTranslate(x, baseline)
-        m.preScale(size * self.stretch, size)
-
-        placed = skia.Path(path)
-        placed.transform(m)
-        self.canvas.drawPath(placed, self._paint(strength, self._thicken(font)))
+        paint = self._paint(strength, self._thicken(font))
+        if font.erode > 0:
+            # Ingichkalashtirilgan shrift — kontur sifatida (ingichkalash konturda bajarilgan).
+            m.preScale(size * self.stretch, size)
+            placed = skia.Path(path)
+            placed.transform(m)
+            self.canvas.drawPath(placed, paint)
+            return
+        # Belgi matn sifatida chiziladi: rasm tezroq, PDF kichik (shrift bir marta joylanadi).
+        m.preScale(self.stretch, 1.0)
+        self.canvas.save()
+        self.canvas.concat(m)
+        self.canvas.drawTextBlob(font.blob(gid, size), 0, 0, paint)
+        self.canvas.restore()
 
     def symbol(self, ch: str, x: float, baseline: float, size: float, frame: WordFrame | None) -> None:
         """Shriftda yo'q belgini qalam harakatlari bilan chizadi."""

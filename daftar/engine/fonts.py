@@ -8,6 +8,7 @@ Skia esa belgi raqamidan (glyph id) vektor konturni beradi.
 from __future__ import annotations
 
 import json
+import struct
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -106,6 +107,9 @@ class Font:
         typeface = skia.Typeface.MakeFromData(skia.Data.MakeWithCopy(data))
         if typeface is None:
             raise ValueError(f"{font_id}: shrift fayli o'qilmadi")
+        self.typeface = typeface
+        self._sized: dict[float, skia.Font] = {}
+        self._blobs: dict[tuple[int, float], skia.TextBlob] = {}
         self._sk_font = skia.Font(typeface, float(self.upem))
         self._sk_font.setHinting(skia.FontHinting.kNone)
         self._sk_font.setSubpixel(True)
@@ -153,6 +157,24 @@ class Font:
     def advance(self, text: str) -> float:
         """Matn kengligi (em)."""
         return sum(glyph.advance for glyph in self.shape(text))
+
+    def blob(self, gid: int, size: float) -> skia.TextBlob:
+        """Bitta belgi matn sifatida (PDF da shrift bir marta joylanadi, belgi — havola)."""
+        size = round(size, 2)
+        key = (gid, size)
+        blob = self._blobs.get(key)
+        if blob is None:
+            font = self._sized.get(size)
+            if font is None:
+                font = skia.Font(self.typeface, size)
+                font.setHinting(skia.FontHinting.kNone)
+                font.setSubpixel(True)
+                font.setLinearMetrics(True)
+                font.setEdging(skia.Font.Edging.kAntiAlias)
+                self._sized[size] = font
+            blob = skia.TextBlob.MakeFromText(struct.pack("<H", gid), font, skia.TextEncoding.kGlyphID)
+            self._blobs[key] = blob
+        return blob
 
     def path(self, gid: int) -> skia.Path | None:
         """Belgi konturi em birligida: asosiy chiziq y=0, y pastga musbat (Skia qoidasi)."""

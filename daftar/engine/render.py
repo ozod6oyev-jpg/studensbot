@@ -90,17 +90,26 @@ def render_notebook(text: str, style: NotebookStyle | None = None, scale: float 
 
 def render_pdf(text: str, style: NotebookStyle | None = None) -> bytes:
     """Vektor PDF: har varaq alohida bet, yozuv sifatini yo'qotmasdan kattalashtiriladi."""
-    style = style or NotebookStyle()
-    layout, _ = layout_for(text, style)
-    geo = layout.geometry
+    return render_pdf_parts([(text, style or NotebookStyle())])
+
+
+def render_pdf_parts(parts: list[tuple[str, NotebookStyle]], title: str = "") -> bytes:
+    """Bir necha matnni (har biri o'z uslubida) bitta PDF ga — masalan, daftarning hamma betlari."""
     stream = skia.DynamicMemoryWStream()
-    document = skia.PDF.MakeDocument(stream)
+    metadata = skia.PDF.Metadata()
+    if title:
+        metadata.fTitle = title
+    metadata.fCreator = "Daftar"
+    document = skia.PDF.MakeDocument(stream, metadata)
     # PDF birligi — pt (1/72 dyuym); varaq pikseli ~150 dpi.
     points = 72 / 150
-    for index, lines in enumerate(layout.pages):
-        canvas = document.beginPage(geo.width * points, geo.height * points)
-        canvas.scale(points, points)
-        draw_page(canvas, layout, lines, index, style)
-        document.endPage()
+    for text, style in parts:
+        layout, _ = layout_for(text, style)
+        geo = layout.geometry
+        for index, lines in enumerate(layout.pages):
+            canvas = document.beginPage(geo.width * points, geo.height * points)
+            canvas.scale(points, points)
+            draw_page(canvas, layout, lines, index, style)
+            document.endPage()
     document.close()
     return bytes(stream.detachAsData())

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from daftar.engine.fonts import Font, greek_font, is_greek
@@ -59,6 +59,8 @@ class Atom:
     descent: float
     draw: DrawFn = field(repr=False)
     after_comma: bool = False
+    start: int = -1
+    """Matndagi o'rni (normalize qilingan matn bo'yicha) — betni qator chegarasidan bo'lish uchun."""
 
 
 @dataclass
@@ -77,6 +79,8 @@ class Line:
 
 @dataclass
 class Layout:
+    source: str
+    """Joylangan matn (`normalize` dan o'tgan) — `Atom.start` shu matndagi o'rin."""
     geometry: Geometry
     lines: list[Line]
     pages: list[list[Line]]
@@ -373,14 +377,13 @@ def snap_to_cells(atoms: list[Atom], cell: float) -> list[Atom]:
             prev = atoms[i - 1].kind if i > 0 else None
             nxt = atoms[i + 1].kind if i + 1 < len(atoms) else None
             if prev in SNAPPED and nxt in SNAPPED:
-                width = cell if atom.after_comma else 0.0
-                out.append(Atom(Kind.SPACE, width, 0, 0, atom.draw, atom.after_comma))
+                out.append(replace(atom, width=cell if atom.after_comma else 0.0))
                 continue
             out.append(atom)
             continue
         if atom.kind in SNAPPED:
             cells = max(1, math.ceil(atom.width / cell - 0.12))
-            out.append(Atom(atom.kind, cells * cell, atom.ascent, atom.descent, atom.draw))
+            out.append(replace(atom, width=cells * cell))
             continue
         out.append(atom)
     return out
@@ -389,9 +392,11 @@ def snap_to_cells(atoms: list[Atom], cell: float) -> list[Atom]:
 # ---------------------------------------------------------------------------- paragraf → qatorlar
 
 
-def build_atoms(paragraph: str, builder: Builder) -> list[Atom]:
+def build_atoms(paragraph: str, builder: Builder, offset: int = 0) -> list[Atom]:
+    """Paragrafni atomlarga bo'ladi. `offset` — paragrafning butun matndagi boshlanishi."""
     atoms: list[Atom] = []
     word = ""
+    word_start = 0
     last_word = ""
 
     def flush() -> None:
@@ -399,15 +404,17 @@ def build_atoms(paragraph: str, builder: Builder) -> list[Atom]:
         if word:
             atom = builder.word(word)
             if atom is not None:
+                atom.start = offset + word_start
                 atoms.append(atom)
             last_word = word
             word = ""
 
-    def push_space() -> None:
+    def push_space(at: int) -> None:
         if not atoms or atoms[-1].kind == Kind.SPACE:
             return
         space = builder.space()
         space.after_comma = last_word.endswith((",", ";"))
+        space.start = offset + at
         atoms.append(space)
 
     spans = {start: (end, src) for start, end, src in math_spans(paragraph)} if builder.style.math else {}
@@ -418,6 +425,7 @@ def build_atoms(paragraph: str, builder: Builder) -> list[Atom]:
             flush()
             atom = builder.math(src)
             if atom is not None:
+                atom.start = offset + i
                 atoms.append(atom)
             last_word = src
             i = end
@@ -427,15 +435,19 @@ def build_atoms(paragraph: str, builder: Builder) -> list[Atom]:
         if ch == "\t":
             flush()
             if not atoms:
-                atoms.append(builder.indent())
+                indent = builder.indent()
+                indent.start = offset + i - 1
+                atoms.append(indent)
                 continue
             for _ in range(4):
-                push_space()
+                push_space(i - 1)
             continue
         if ch == " ":
             flush()
-            push_space()
+            push_space(i - 1)
             continue
+        if not word:
+            word_start = i - 1
         word += ch
     flush()
     return atoms
@@ -520,11 +532,14 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
     spacer = Spacer(style.line_gap)
     all_lines = spacer.lines
 
-    for paragraph in normalize(text).split("\n"):
+    source = normalize(text)
+    offset = 0
+    for paragraph in source.split("\n"):
+        start, offset = offset, offset + len(paragraph) + 1
         if not paragraph.strip():
             spacer.add(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
             continue
-        atoms = build_atoms(paragraph, builder)
+        atoms = build_atoms(paragraph, builder, start)
         if builder.cell > 0:
             atoms = snap_to_cells(atoms, builder.cell)
         lines = wrap(atoms, geo.text_width, builder.cell)
@@ -536,4 +551,4 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
 
     per_page = geo.lines_per_page
     pages = [all_lines[i : i + per_page] for i in range(0, len(all_lines), per_page)] or [[]]
-    return Layout(geo, all_lines, pages, list(builder.warnings))
+    return Layout(source, geo, all_lines, pages, list(builder.warnings))
