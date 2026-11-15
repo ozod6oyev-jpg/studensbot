@@ -36,6 +36,10 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const TEST_CHAT_ID = 4242;
 /** Ikkinchi "foydalanuvchi" — shaxsiy uslub unga ko'rinmasligi kerak. */
 const OTHER_CHAT_ID = 7777;
+/** Oq ro'yxatda yo'q begona — bot unga umuman javob bermasligi kerak. */
+const STRANGER_CHAT_ID = 5555;
+/** Oq ro'yxatdagi foydalanuvchi qo'shgan guruh — u ham ro'yxatda yo'q. */
+const GROUP_CHAT_ID = -1001234567890;
 
 /** Namunada yoziladigan so'zlar (botdagi ro'yxat bilan bir xil). */
 const SAMPLE_WORDS = "salom maktab daftar kitob qalam yozuv o'qituvchi do'stlik quyosh bahor";
@@ -72,6 +76,7 @@ interface ReceivedPhoto {
   filename: string;
 }
 interface ReceivedText {
+  chatId: number | undefined;
   text: string;
   markup: string;
 }
@@ -204,8 +209,13 @@ async function startMockTelegram(): Promise<MockTelegram> {
           break;
         }
         case "sendMessage": {
-          const parsed = JSON.parse(body.toString("utf8") || "{}") as { text?: string; reply_markup?: unknown };
+          const parsed = JSON.parse(body.toString("utf8") || "{}") as {
+            chat_id?: number;
+            text?: string;
+            reply_markup?: unknown;
+          };
           texts.push({
+            chatId: parsed.chat_id,
             text: parsed.text ?? "",
             markup: parsed.reply_markup ? JSON.stringify(parsed.reply_markup) : "",
           });
@@ -325,6 +335,7 @@ async function main(): Promise<void> {
       TELEGRAM_BOT_TOKEN: "111:TEST",
       TELEGRAM_API_BASE: `http://127.0.0.1:${mock.port}`,
       BOT_DATA_DIR: dataDir,
+      ALLOWED_CHAT_IDS: `${TEST_CHAT_ID}, ${OTHER_CHAT_ID}`,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -349,12 +360,32 @@ async function main(): Promise<void> {
   try {
     await waitFor(() => mock.calls.includes("getUpdates"), 15000, "bot polling boshlandi");
 
+    console.log("\n=== 0-holat: oq ro'yxat — begonaga jimlik ===");
+    send("/start", STRANGER_CHAT_ID);
+    send("salom", STRANGER_CHAT_ID);
+    // Ro'yxatdagi foydalanuvchi guruhda yozsa ham — guruh chat ID'si ro'yxatda yo'q.
+    updateId += 1;
+    mock.push({
+      update_id: updateId,
+      message: {
+        message_id: updateId,
+        chat: { id: GROUP_CHAT_ID, type: "supergroup" },
+        from: { id: TEST_CHAT_ID, first_name: "Aziz" },
+        text: "/start",
+      },
+    });
+
     console.log("\n=== 1-holat: /start va pastdagi menyu ===");
     send("/start");
     await waitFor(() => mock.texts.some((entry) => entry.text.includes("Assalomu alaykum")), 15000, "salomlashuv");
     const greeting = mock.texts.filter((entry) => entry.text.includes("Assalomu alaykum")).pop();
     const greetingKeys = keyboardLabels(greeting?.markup ?? "");
     assert(Boolean(greeting), "birinchi /start da salomlashuv yuborildi");
+    // Begona va guruh update'lari /start dan oldin kelgan — shu paytgacha ishlangan.
+    const leaked = mock.texts.filter(
+      (entry) => entry.chatId === STRANGER_CHAT_ID || entry.chatId === GROUP_CHAT_ID,
+    );
+    assert(leaked.length === 0, `oq ro'yxatda yo'q chat va guruhga hech narsa yuborilmadi (${leaked.length})`);
     // Chat ID tugmasi menyudan olib tashlangan: oddiy foydalanuvchiga u kerak emas.
     // Salomlashuv matni tilga olgan «📚 Daftarlar» va «➕ Yangi daftar» ham menyuda bor.
     assert(

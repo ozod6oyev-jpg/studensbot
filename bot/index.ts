@@ -41,7 +41,8 @@
  *      BOT_DATA_DIR (standart: ./bot/data), TELEGRAM_API_BASE (o'z Bot API serveri),
  *      MINI_APP_URL (Studio'ning HTTPS manzili — Mini App uchun),
  *      MINI_APP_ALLOW_ORIGINS (ixtiyoriy: Mini App uchun qo'shimcha domenlar),
- *      ALLOWED_CHAT_IDS (ixtiyoriy oq ro'yxat: "111,222" — bot faqat shularga javob beradi).
+ *      ALLOWED_CHAT_IDS (oq ro'yxat: "111,222" — bot faqat shularga javob beradi;
+ *      bo'sh bo'lsa hech kimga javob bermaydi, hammaga ochish uchun "*").
  */
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -4547,20 +4548,30 @@ async function processUpdateSafely(update: TgUpdate): Promise<void> {
 
 /**
  * Oq ro'yxat (`ALLOWED_CHAT_IDS=111,222` — vergul yoki bo'shliq bilan).
- * Berilgan bo'lsa, bot faqat shu foydalanuvchilarga javob beradi; qolganlarga
- * butunlay jim (xabar ham, xato ham yuborilmaydi). Bo'sh bo'lsa — hamma uchun ochiq.
+ * Bot faqat shu foydalanuvchilarga javob beradi; qolganlarga butunlay jim
+ * (xabar ham, xato ham yuborilmaydi).
+ *
+ * Yopiq holat standart: ro'yxat bo'sh yoki o'zgaruvchi yo'q bo'lsa, bot HECH
+ * KIMGA javob bermaydi — `.env` dan qator tushib qolsa, bot o'z-o'zidan
+ * ommaviy bo'lib qolmasin. Hammaga ochish faqat ochiq aytilganda: `*`.
  */
+const ALLOWED_RAW = (process.env.ALLOWED_CHAT_IDS ?? "").split(/[\s,;]+/).map((value) => value.trim());
+const OPEN_TO_ALL = ALLOWED_RAW.includes("*");
 const ALLOWED_CHAT_IDS = new Set(
-  (process.env.ALLOWED_CHAT_IDS ?? "")
-    .split(/[\s,;]+/)
-    .map((value) => value.trim())
-    .filter((value) => /^-?\d+$/.test(value))
-    .map(Number),
+  ALLOWED_RAW.filter((value) => /^-?\d+$/.test(value)).map(Number),
 );
+
+/** Ishga tushganda kim botdan foydalana olishini logga yozadi. */
+function logAccessMode(): void {
+  if (OPEN_TO_ALL) console.log("🔓 Bot hamma uchun ochiq (ALLOWED_CHAT_IDS=*).");
+  else if (ALLOWED_CHAT_IDS.size === 0)
+    console.warn("🔒 ALLOWED_CHAT_IDS bo'sh — bot hech kimga javob bermaydi.");
+  else console.log(`🔒 Yopiq bot: faqat ${[...ALLOWED_CHAT_IDS].join(", ")} ga javob beradi.`);
+}
 
 /** Foydalanuvchi (chat) botdan foydalanishi mumkinmi. */
 function isAllowed(chatId: number | undefined): boolean {
-  if (ALLOWED_CHAT_IDS.size === 0) return true;
+  if (OPEN_TO_ALL) return true;
   return typeof chatId === "number" && ALLOWED_CHAT_IDS.has(chatId);
 }
 
@@ -4719,18 +4730,34 @@ async function startHttpServer(options: { webhookBaseUrl?: string } = {}): Promi
  *
  * `MINI_APP_URL` bo'lmasa hech narsa qilmaymiz — foydalanuvchi qo'lda qo'ygan
  * menyu tugmasi o'chirilib qolmasligi uchun.
+ *
+ * Bot yopiq bo'lsa (oq ro'yxat), Studio tugmasi faqat ro'yxatdagi chatlarga
+ * qo'yiladi; qolganlar uchun standart tugma — begona odam Studio'ni ko'rmaydi.
  */
 async function configureMenuButton(): Promise<void> {
   const url = miniAppUrl();
   if (!url) return;
+  const studio = { type: "web_app", text: "Studio", web_app: { url } };
   try {
-    await tg("setChatMenuButton", {
-      menu_button: { type: "web_app", text: "Studio", web_app: { url } },
-    });
-    console.log("🖥 Chat menyusidagi tugma Studio Mini App'ga bog'landi.");
+    await tg("setChatMenuButton", { menu_button: OPEN_TO_ALL ? studio : { type: "default" } });
   } catch (error) {
     console.warn("setChatMenuButton bajarilmadi:", (error as Error).message);
+    return;
   }
+  if (OPEN_TO_ALL) {
+    console.log("🖥 Chat menyusidagi tugma Studio Mini App'ga bog'landi (hamma uchun).");
+    return;
+  }
+  let linked = 0;
+  for (const chatId of ALLOWED_CHAT_IDS) {
+    try {
+      await tg("setChatMenuButton", { chat_id: chatId, menu_button: studio });
+      linked += 1;
+    } catch (error) {
+      console.warn(`setChatMenuButton (${chatId}) bajarilmadi:`, (error as Error).message);
+    }
+  }
+  console.log(`🖥 Studio tugmasi faqat oq ro'yxatdagi ${linked} ta chatga qo'yildi.`);
 }
 
 async function printInfo(): Promise<void> {
@@ -4811,12 +4838,14 @@ async function main(): Promise<void> {
       );
       process.exit(1);
     }
+    logAccessMode();
     await configureMenuButton();
     await startHttpServer({ webhookBaseUrl: baseUrl });
     return;
   }
 
   // Long polling: Studio (Mini App) sozlangan bo'lsa, HTTP endpoint ham kerak.
+  logAccessMode();
   await configureMenuButton();
   if (miniAppUrl()) await startHttpServer();
   await startPolling();

@@ -313,6 +313,10 @@ TELEGRAM_BOT_TOKEN=
 
 # Ixtiyoriy: boshqa Bot API serveri
 # TELEGRAM_API_BASE=https://api.telegram.org
+
+# Oq ro'yxat: bot faqat shu chat ID'larga javob beradi (vergul bilan).
+# Bo'sh bo'lsa bot HECH KIMGA javob bermaydi; hammaga ochish uchun: *
+ALLOWED_CHAT_IDS=
 ENV_TEMPLATE
   chown daftar:daftar "$ENV_FILE"
   chmod 600 "$ENV_FILE"

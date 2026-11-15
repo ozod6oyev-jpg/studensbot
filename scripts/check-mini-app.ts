@@ -795,6 +795,7 @@ async function main(): Promise<void> {
       BOT_DATA_DIR: dataDir,
       MINI_APP_URL,
       PORT: String(apiPort),
+      ALLOWED_CHAT_IDS: String(CHAT_ID),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -805,7 +806,14 @@ async function main(): Promise<void> {
 
   try {
     await waitFor(() => mock.calls.includes("setChatMenuButton"), 20000, "menyu tugmasi bog'landi");
+    await waitFor(() => mock.menuButtons.length >= 2, 20000, "Studio tugmasi ro'yxatdagi chatga qo'yildi");
+    const globalMenu = mock.menuButtons[0] ?? "";
+    assert(
+      globalMenu.includes('"type":"default"') && !globalMenu.includes("chat_id"),
+      "yopiq botda umumiy menyu tugmasi standart (begona Studio'ni ko'rmaydi)",
+    );
     const menu = mock.menuButtons.at(-1) ?? "";
+    assert(menu.includes(`"chat_id":${CHAT_ID}`), "Studio tugmasi faqat oq ro'yxatdagi chatga qo'yildi");
     assert(menu.includes('"type":"web_app"'), "setChatMenuButton web_app turida chaqirildi");
     assert(menu.includes(MINI_APP_URL), `menyu tugmasi MINI_APP_URL ga qaratilgan (${MINI_APP_URL})`);
 
