@@ -8,10 +8,12 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from aiogram.types import BotCommand
+from aiogram import Bot
+from aiogram.types import BotCommand, MenuButtonCommands, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from daftar import config as config_module
 from daftar.bot.app import create_bot, create_dispatcher
+from daftar.config import Config
 from daftar.store import Store
 
 COMMANDS = [
@@ -21,6 +23,21 @@ COMMANDS = [
     BotCommand(command="sozlamalar", description="Sozlamalar"),
     BotCommand(command="help", description="Qo'llanma va formulalar"),
 ]
+
+
+async def configure_menu_button(bot: Bot, config: Config) -> None:
+    """Chat menyusidagi tugma: Mini App bo'lsa — Studio (faqat oq ro'yxatga), bo'lmasa — buyruqlar."""
+    chats = [] if config.access.open_to_all else sorted(config.access.ids)
+    if config.mini_app_url:
+        studio = MenuButtonWebApp(text="Studio", web_app=WebAppInfo(url=config.mini_app_url))
+        if config.access.open_to_all:
+            await bot.set_chat_menu_button(menu_button=studio)
+        for chat_id in chats:
+            await bot.set_chat_menu_button(chat_id=chat_id, menu_button=studio)
+        return
+    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    for chat_id in chats:
+        await bot.set_chat_menu_button(chat_id=chat_id, menu_button=MenuButtonDefault())
 
 
 async def run() -> None:
@@ -41,6 +58,7 @@ async def run() -> None:
         await bot.delete_my_commands()
         for chat_id in config.access.ids:
             await bot.set_my_commands(COMMANDS, scope=BotCommandScopeChat(chat_id=chat_id))
+    await configure_menu_button(bot, config)
     log.info("@%s ishga tushdi (ma'lumotlar: %s)", me.username, config.db_path)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())

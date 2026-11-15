@@ -20,3 +20,6 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# Serverdagi uv muhiti (deploy/install.sh)
+.uv/

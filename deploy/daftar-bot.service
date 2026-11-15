@@ -1,0 +1,29 @@
+# Daftar — qo'lyozma daftar Telegram boti (Python).
+# O'rnatish: sudo deploy/install.sh  (bu fayl /etc/systemd/system/ ga nusxalanadi)
+[Unit]
+Description=Daftar — qo'lyozma daftar Telegram boti
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=daftar
+Group=daftar
+WorkingDirectory=/opt/daftar
+# Maxfiy kalitlar /opt/daftar/.env da (TELEGRAM_BOT_TOKEN, ALLOWED_CHAT_IDS) — config.py o'zi o'qiydi.
+Environment=DAFTAR_DATA_DIR=/var/lib/daftar
+Environment=XDG_CACHE_HOME=/var/lib/daftar/cache
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/daftar/.venv/bin/python -m daftar.bot
+Restart=always
+RestartSec=5
+
+# Cheklovlar: bot faqat o'z ma'lumotlar papkasiga yoza oladi.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/daftar
+
+[Install]
+WantedBy=multi-user.target

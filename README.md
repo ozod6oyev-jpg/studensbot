@@ -3,9 +3,8 @@
 Matnni qo'lyozma daftar varaqasiga aylantiradigan dvigatel va Telegram bot (@SThomework_bot).
 Bot shaxsiy: faqat oq ro'yxatdagi chatga javob beradi.
 
-> **Holat:** loyiha Python'ga ko'chirilmoqda (`python` branch). Ishlab turgan bot hozircha eski
-> TypeScript versiyasida (`main` branch, serverda `/opt/daftar-bot`). Eski kod git tarixida:
-> `git show main:bot/index.ts`.
+> Eski TypeScript versiyasi (bot va React Mini App) 2026-11-15 da Python'ga almashtirildi; uning
+> kodi faqat git tarixida qoladi (`git show 0c65958:bot/index.ts`). Yangi Mini App (HTML/CSS/JS) hali yo'q.
 
 ## Tuzilma
 
@@ -14,6 +13,7 @@ studensbot/
 ├── README.md
 ├── pyproject.toml         bog'liqliklar, ruff va pytest sozlamalari
 ├── uv.lock                aniq versiyalar (uv sync)
+├── deploy/                serverga o'rnatish: install.sh, daftar-bot.service
 ├── assets/
 │   ├── fonts/             40 ta qo'lyozma shrift: <id>.ttf
 │   │   └── licenses/      har shrift litsenziyasi: <id>.txt
@@ -66,6 +66,17 @@ uv run python -m daftar.engine "Kasr: \frac{3}{4} + \frac{1}{2}" -o varaq.png
 uv run python -m daftar.engine -f matn.txt --paper grid --font marckscript --scale 2 -o varaq.png
 uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 ```
+
+## Server
+
+```bash
+sudo deploy/install.sh                    # o'rnatish yoki yangilash (kod → /opt/daftar, ma'lumot → /var/lib/daftar)
+systemctl status daftar-bot               # holat
+journalctl -u daftar-bot -f               # loglar
+```
+
+`/opt/daftar/.env` qo'lda yaratiladi (chmod 600): `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_IDS`.
+`install.sh` uni yaratmaydi va hech qachon ustidan yozmaydi.
 
 ## Qoidalar
 
