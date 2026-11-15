@@ -1,0 +1,183 @@
+"""Qo'lyozma shriftlari: kutubxona ro'yxati, yuklash, shakllantirish (HarfBuzz) va belgi konturlari (Skia).
+
+HarfBuzz so'zni shriftning o'z qoidalari bilan shakllantiradi: kerning, ligaturalar
+va kontekstli muqobillar (`calt`) — yozma shriftlarda harflar to'g'ri ulanadi.
+Skia esa belgi raqamidan (glyph id) vektor konturni beradi.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+import skia
+import uharfbuzz as hb
+
+from daftar import FONT_DIR
+
+_DATA = Path(__file__).with_name("data") / "fonts.json"
+
+
+@dataclass(frozen=True)
+class FontEntry:
+    id: str
+    label: str
+    family: str
+    file: str
+    category: str
+    cyrillic: bool
+    latin: bool
+    math_score: int
+    size_scale: float
+    """x-balandligi kichik shriftlar kattaroq chiziladi (hamma shrift bir xil ko'rinsin)."""
+    ink_density: float
+    """"n" harfi yuzasi (em²): 0.028 dan kichik bo'lsa shtrix juda ingichka."""
+    license: str
+
+
+CATEGORIES: dict[str, tuple[str, str]] = {
+    "ozbek": ("O'zbek qo'l yozuvi", "O'quvchilarning haqiqiy qo'l yozuvidan yasalgan — oʻ, gʻ bilan"),
+    "erkin": ("Erkin qo'lyozma", "Tez, bemalol yozilgan — kundalik daftar uslubi"),
+    "ozoda": ("Ozoda yozuv", "Tekis va o'qishga qulay — nazorat ishi, diktant"),
+    "bosma": ("Bosma (pechat) uslub", "Harflar alohida-alohida — kichik sinflar uchun"),
+    "kursiv": ("Kitobiy kursiv", "Qiyalik bilan bog'langan chiroyli yozuv"),
+    "brus": ("Mo'yqalam va bo'r", "Qalin, ta'sirchan shtrixlar — sarlavha va e'lon"),
+    "bolalar": ("Bolalar yozuvi", "Yumaloq, quvnoq harflar — boshlang'ich sinf"),
+}
+
+
+def _load_library() -> tuple[str, dict[str, FontEntry]]:
+    raw = json.loads(_DATA.read_text("utf-8"))
+    entries = {
+        item["id"]: FontEntry(
+            id=item["id"],
+            label=item["label"],
+            family=item["family"],
+            file=item["file"],
+            category=item["category"],
+            cyrillic=item["cyrillic"],
+            latin=item["latin"],
+            math_score=item["mathScore"],
+            size_scale=item["sizeScale"],
+            ink_density=item["inkDensity"],
+            license=item["license"],
+        )
+        for item in raw["fonts"]
+    }
+    return raw["fallback"], entries
+
+
+FALLBACK_FONT_ID, LIBRARY = _load_library()
+
+
+@dataclass(frozen=True)
+class ShapedGlyph:
+    gid: int
+    x: float
+    """So'z boshidan siljish (em)."""
+    y: float
+    """Asosiy chiziqdan siljish (em, yuqoriga musbat — HarfBuzz qoidasi)."""
+    advance: float
+    """Keyingi belgigacha masofa (em)."""
+    cluster: int
+    """Matndagi belgi tartib raqami (qaysi harfdan kelib chiqqani)."""
+
+
+class Font:
+    """Bitta yuklangan shrift: shakllantirish va konturlar keshlanadi."""
+
+    def __init__(self, font_id: str, data: bytes) -> None:
+        self.id = font_id
+        self.entry = LIBRARY.get(font_id)
+        self._hb_face = hb.Face(hb.Blob(data))
+        self._hb_font = hb.Font(self._hb_face)
+        self.upem = self._hb_face.upem
+        typeface = skia.Typeface.MakeFromData(skia.Data.MakeWithCopy(data))
+        if typeface is None:
+            raise ValueError(f"{font_id}: shrift fayli o'qilmadi")
+        self._sk_font = skia.Font(typeface, float(self.upem))
+        self._sk_font.setHinting(skia.FontHinting.kNone)
+        self._sk_font.setSubpixel(True)
+        self._sk_font.setLinearMetrics(True)
+        self._paths: dict[int, skia.Path | None] = {}
+        self._codepoints: set[int] = set(self._hb_face.unicodes)
+
+    def __repr__(self) -> str:
+        return f"Font({self.id!r})"
+
+    @property
+    def size_scale(self) -> float:
+        return self.entry.size_scale if self.entry else 1.0
+
+    @property
+    def thin(self) -> bool:
+        """Juda ingichka shtrixli shrift — chizishda biroz qalinlashtiriladi."""
+        return (self.entry.ink_density if self.entry else 0.1) < 0.028
+
+    def has(self, ch: str) -> bool:
+        return ord(ch) in self._codepoints
+
+    def shape(self, text: str) -> list[ShapedGlyph]:
+        """Matnni shakllantiradi: kerning, ligatura va kontekstli muqobillar qo'llanadi."""
+        buffer = hb.Buffer()
+        buffer.add_str(text)
+        buffer.guess_segment_properties()
+        hb.shape(self._hb_font, buffer, {"kern": True, "liga": True, "calt": True})
+        scale = 1.0 / self.upem
+        glyphs: list[ShapedGlyph] = []
+        cursor = 0.0
+        for info, pos in zip(buffer.glyph_infos, buffer.glyph_positions, strict=True):
+            glyphs.append(
+                ShapedGlyph(
+                    gid=info.codepoint,
+                    x=(cursor + pos.x_offset) * scale,
+                    y=pos.y_offset * scale,
+                    advance=pos.x_advance * scale,
+                    cluster=info.cluster,
+                )
+            )
+            cursor += pos.x_advance
+        return glyphs
+
+    def advance(self, text: str) -> float:
+        """Matn kengligi (em)."""
+        return sum(glyph.advance for glyph in self.shape(text))
+
+    def path(self, gid: int) -> skia.Path | None:
+        """Belgi konturi em birligida: asosiy chiziq y=0, y pastga musbat (Skia qoidasi)."""
+        if gid in self._paths:
+            return self._paths[gid]
+        raw = self._sk_font.getPath(gid)
+        result: skia.Path | None = None
+        if raw is not None and not raw.isEmpty():
+            result = skia.Path(raw)
+            result.transform(skia.Matrix.Scale(1.0 / self.upem, 1.0 / self.upem))
+        self._paths[gid] = result
+        return result
+
+
+def font_path(entry: FontEntry) -> Path:
+    return FONT_DIR / entry.file
+
+
+@cache
+def load_font(font_id: str) -> Font:
+    """Kutubxonadagi shriftni yuklaydi (natija keshlanadi)."""
+    entry = LIBRARY.get(font_id)
+    if entry is None:
+        raise KeyError(f"Shrift topilmadi: {font_id}")
+    return Font(font_id, font_path(entry).read_bytes())
+
+
+def resolve_font(font_id: str) -> tuple[Font, Font | None, list[str]]:
+    """Asosiy shrift va zaxira shrift (yetishmagan belgilar uchun) + ogohlantirishlar."""
+    warnings: list[str] = []
+    try:
+        primary = load_font(font_id)
+    except (KeyError, OSError, ValueError):
+        primary = load_font(FALLBACK_FONT_ID)
+        warnings.append(f'"{font_id}" shrifti topilmadi — {FALLBACK_FONT_ID} ishlatildi.')
+    secondary = None if primary.id == FALLBACK_FONT_ID else load_font(FALLBACK_FONT_ID)
+    return primary, secondary, warnings

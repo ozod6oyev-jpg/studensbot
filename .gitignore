@@ -18,3 +18,10 @@ bot/data/
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
