@@ -12,8 +12,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
-from daftar.engine.fonts import Font
-from daftar.engine.ink import CONNECTED_CATEGORIES, Pen
+from daftar.engine.fonts import Font, greek_font, is_greek
+from daftar.engine.ink import CONNECTED_CATEGORIES, Pen, WordFrame
+from daftar.engine.math import Curve, Glyph, Rule, Typesetter, math_spans, parse
 from daftar.engine.paper import Geometry, geometry
 from daftar.engine.style import NotebookStyle, Paper
 from daftar.engine.symbols import SYMBOLS
@@ -106,6 +107,8 @@ class Builder:
         self.cell = style.grid_cell if style.paper == Paper.GRID else 0.0
         self.connected = bool(primary.entry and primary.entry.category in CONNECTED_CATEGORIES)
         self.warnings: dict[str, None] = {}
+        self._measured: dict[str, tuple[float, float, float] | None] = {}
+        self._typesetter: Typesetter | None = None
 
     # -- belgi qaysi shriftdan
 
@@ -114,6 +117,10 @@ class Builder:
             return self.primary
         if self.secondary is not None and self.secondary.has(ch):
             return self.secondary
+        if is_greek(ch):
+            greek = greek_font()
+            if greek.has(ch):
+                return greek
         return None
 
     def resolve(self, ch: str) -> tuple[Font | None, str] | None:
@@ -156,6 +163,99 @@ class Builder:
         return em * self.size * self.stretch * self.tracking
 
     # -- atomlar
+
+    # -- formulalar uchun belgi manbai (math.GlyphSource)
+
+    def has(self, ch: str) -> bool:
+        """Belgi shriftda bormi (qalam belgisi emas)."""
+        resolved = self.resolve(ch)
+        return resolved is not None and resolved[0] is not None
+
+    def measure(self, text: str) -> tuple[float, float, float] | None:
+        """(kenglik, balandlik, chuqurlik) em birligida — siyohning haqiqiy chegarasi bo'yicha."""
+        if text in self._measured:
+            return self._measured[text]
+        advance = top = bottom = 0.0
+        found = False
+        for run in self.runs(text):
+            found = True
+            if run.font is None:
+                symbol = SYMBOLS[run.text]
+                half = max((stroke.width for stroke in symbol.strokes), default=0.075) / 2
+                ys = [py for stroke in symbol.strokes for _, py in stroke.points] or [0.0]
+                top = max(top, max(ys) + half)
+                bottom = max(bottom, half - min(ys))
+                advance += symbol.advance
+                continue
+            for glyph in run.font.shape(run.text):
+                path = run.font.path(glyph.gid)
+                if path is not None:
+                    bounds = path.computeTightBounds()
+                    top = max(top, -bounds.top())
+                    bottom = max(bottom, bounds.bottom())
+                advance += glyph.advance
+        result = (advance * self.stretch, top, bottom) if found else None
+        self._measured[text] = result
+        return result
+
+    def draw_text(
+        self, pen: Pen, text: str, x: float, baseline: float, size: float, frame: WordFrame
+    ) -> None:
+        connected = self.connected and len(text) > 1
+        cursor = 0.0
+        for run in self.runs(text):
+            if run.font is None:
+                pen.symbol(run.text, x + cursor * size, baseline, size, frame)
+                cursor += SYMBOLS[run.text].advance * self.stretch
+                continue
+            start = cursor
+            for glyph in run.font.shape(run.text):
+                advance = glyph.advance * size * self.stretch
+                gx = x + (start + glyph.x * self.stretch) * size
+                pen.glyph(run.font, glyph.gid, gx, baseline, size, frame, connected, advance)
+                cursor += glyph.advance * self.stretch
+
+    @property
+    def typesetter(self) -> Typesetter:
+        if self._typesetter is None:
+            lined = self.style.paper == Paper.LINED
+            geo = geometry(self.style)
+            # Qog'oz chizig'i asosiy chiziqdan biroz pastda (yozuv chiziq ustida turadi).
+            offset = (geo.rule_top + geo.line_gap) - geo.first_baseline
+            self._typesetter = Typesetter(
+                self,
+                self.size,
+                cell=self.cell,
+                ruled_pitch=self.style.line_gap if lined else 0.0,
+                ruled_offset=offset if lined else 0.0,
+                warnings=self.warnings,
+            )
+        return self._typesetter
+
+    def math(self, src: str) -> Atom | None:
+        """Formula atomi: LaTeX → TeX qoidalari bilan joylash → qo'lyozma bilan chizish."""
+        box = self.typesetter.formula(parse(src, self.warnings))
+        if not box.prims:
+            return None
+        size = self.size
+        prims = box.prims
+        width = box.width
+
+        def draw(pen: Pen, x: float, baseline: float) -> None:
+            frame = pen.begin_formula(x, width, baseline, size)
+            for prim in prims:
+                if isinstance(prim, Glyph):
+                    self.draw_text(pen, prim.text, x + prim.x, baseline + prim.y, prim.size, frame)
+                elif isinstance(prim, Rule):
+                    pen.line(
+                        x + prim.x1, baseline + prim.y1, x + prim.x2, baseline + prim.y2, prim.width,
+                        frame=frame, baseline=baseline,
+                    )  # fmt: skip
+                elif isinstance(prim, Curve):
+                    points = [(x + px, baseline + py) for px, py in prim.points]
+                    pen.curve(points, prim.width, frame, prim.smooth, baseline)
+
+        return Atom(Kind.MATH, width, box.height, box.depth, draw)
 
     def space(self) -> Atom:
         em = self.primary.advance(" ") if self.primary.has(" ") else 0.26
@@ -310,7 +410,20 @@ def build_atoms(paragraph: str, builder: Builder) -> list[Atom]:
         space.after_comma = last_word.endswith((",", ";"))
         atoms.append(space)
 
-    for ch in paragraph:
+    spans = {start: (end, src) for start, end, src in math_spans(paragraph)} if builder.style.math else {}
+    i = 0
+    while i < len(paragraph):
+        if i in spans:
+            end, src = spans[i]
+            flush()
+            atom = builder.math(src)
+            if atom is not None:
+                atoms.append(atom)
+            last_word = src
+            i = end
+            continue
+        ch = paragraph[i]
+        i += 1
         if ch == "\t":
             flush()
             if not atoms:
@@ -365,35 +478,61 @@ def wrap(atoms: list[Atom], max_width: float, cell: float = 0.0) -> list[Line]:
     return lines
 
 
+class Spacer:
+    """Qatorlarni ketma-ket qo'yadi; baland ifodalar uchun kerakli bo'sh qatorlar qoldiradi.
+
+    Qo'shni ikki qator orasida joy yetmasa (yuqoridagining pastki qismi + pastdagining
+    yuqori qismi qator oralig'idan katta) — orasiga bo'sh qator qo'shiladi. Shunda kasr,
+    matritsa, limit va integral bir-biriga tegmaydi, oddiy matn esa zich qoladi.
+    """
+
+    def __init__(self, line_gap: float) -> None:
+        self.gap = line_gap
+        self.lines: list[Line] = []
+        self._last: int | None = None
+        self._last_descent = 0.0
+
+    def add(self, line: Line) -> None:
+        if line.empty:
+            self.lines.append(line)
+            return
+        ascent = max((atom.ascent for _, atom in line.atoms), default=0.0)
+        descent = max((atom.descent for _, atom in line.atoms), default=0.0)
+        if self._last is None:
+            blanks = max(0, math.ceil((ascent - self.gap * 0.98) / self.gap))
+        else:
+            need = self._last_descent + ascent + 0.08 * self.gap
+            room = (len(self.lines) - self._last) * self.gap
+            blanks = max(0, math.ceil((need - room) / self.gap - 1e-9))
+        self.lines.extend(Line([]) for _ in range(blanks))
+        self.lines.append(line)
+        self._last = len(self.lines) - 1
+        self._last_descent = descent
+
+
 def normalize(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace("­", "").replace(" ", " ")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "").replace("\u00a0", " ")
 
 
 def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font | None) -> Layout:
     geo = geometry(style)
     builder = Builder(style, primary, secondary)
-    all_lines: list[Line] = []
+    spacer = Spacer(style.line_gap)
+    all_lines = spacer.lines
 
     for paragraph in normalize(text).split("\n"):
         if not paragraph.strip():
-            all_lines.append(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
+            spacer.add(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
             continue
         atoms = build_atoms(paragraph, builder)
         if builder.cell > 0:
             atoms = snap_to_cells(atoms, builder.cell)
         lines = wrap(atoms, geo.text_width, builder.cell)
         if not lines:
-            all_lines.append(Line([]))
+            spacer.add(Line([]))
             continue
-        # Baland ifoda (matritsa, sistema, ko'p qavatli kasr) bir necha qatorni egallaydi.
         for line in lines:
-            ascent = max((atom.ascent for _, atom in line.atoms), default=0.0)
-            descent = max((atom.descent for _, atom in line.atoms), default=0.0)
-            above = max(0, math.ceil((ascent - style.line_gap * 0.98) / style.line_gap))
-            below = max(0, math.ceil((descent - style.line_gap * 0.3) / style.line_gap))
-            all_lines.extend(Line([]) for _ in range(above))
-            all_lines.append(line)
-            all_lines.extend(Line([]) for _ in range(below))
+            spacer.add(line)
 
     per_page = geo.lines_per_page
     pages = [all_lines[i : i + per_page] for i in range(0, len(all_lines), per_page)] or [[]]

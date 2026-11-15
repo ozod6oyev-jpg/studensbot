@@ -210,17 +210,84 @@ class Pen:
             paint.setStrokeJoin(skia.Paint.kRound_Join)
             self.canvas.drawPath(path, paint)
 
-    def line(
-        self, x1: float, y1: float, x2: float, y2: float, thickness: float, strength: float = 1.0
-    ) -> None:
-        """Qo'lda chizilgan to'g'ri chiziq (kasr, ustki chiziq, jadval)."""
+    def _stroke_paint(self, width: float, strength: float) -> skia.Paint:
         paint = skia.Paint(self._paint(strength, 0.0))
         paint.setStyle(skia.Paint.kStroke_Style)
-        paint.setStrokeWidth(thickness * max(0.8, self.weight))
+        paint.setStrokeWidth(width * max(0.8, self.weight))
         paint.setStrokeCap(skia.Paint.kRound_Cap)
-        # Juda ozgina egilish: chizg'ichsiz chizilgan chiziq.
-        bend = self.rng.signed() * self.wobble * 0.8
+        paint.setStrokeJoin(skia.Paint.kRound_Join)
+        return paint
+
+    def _place(self, path: skia.Path, anchor_x: float, baseline: float, frame: WordFrame | None) -> None:
+        m = self._frame_matrix(baseline, frame)
+        if frame is None:
+            m.preTranslate(0, self.line_dy(anchor_x))
+        path.transform(m)
+
+    def line(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        thickness: float,
+        strength: float = 1.0,
+        frame: WordFrame | None = None,
+        baseline: float | None = None,
+    ) -> None:
+        """Qo'lda chizilgan to'g'ri chiziq (kasr, ustki chiziq, jadval) — chizg'ichsiz, ozgina egilgan."""
+        length = math.hypot(x2 - x1, y2 - y1)
+        bend = self.rng.signed() * self.wobble * min(1.2, 0.25 + length * 0.004)
+        nx, ny = (-(y2 - y1) / length, (x2 - x1) / length) if length > 0 else (0.0, 1.0)
         path = skia.Path()
         path.moveTo(x1, y1)
-        path.quadTo((x1 + x2) / 2, (y1 + y2) / 2 + bend, x2, y2)
-        self.canvas.drawPath(path, paint)
+        path.quadTo((x1 + x2) / 2 + nx * bend, (y1 + y2) / 2 + ny * bend, x2, y2)
+        self._place(path, (x1 + x2) / 2, y1 if baseline is None else baseline, frame)
+        self.canvas.drawPath(
+            path, self._stroke_paint(thickness, strength * (1 - self.rng.next() * self.wobble * 0.1))
+        )
+
+    def curve(
+        self,
+        points: list[tuple[float, float]] | tuple[tuple[float, float], ...],
+        width: float,
+        frame: WordFrame | None = None,
+        smooth: bool = False,
+        baseline: float | None = None,
+        strength: float = 1.0,
+    ) -> None:
+        """Qalam chizig'i nuqtalar orqali: `smooth` — silliq egri (qavs, figurali qavs)."""
+        if len(points) < 2:
+            return
+        rng = self.rng
+        wiggle = self.wobble * 0.5
+        pts = [(x + rng.signed() * wiggle, y + rng.signed() * wiggle) for x, y in points]
+        path = skia.Path()
+        path.moveTo(*pts[0])
+        if smooth and len(pts) > 2:
+            # O'rta nuqtalar orqali kvadratik egri: chiziq nuqtalar yonidan silliq o'tadi.
+            for i in range(1, len(pts) - 1):
+                mx, my = (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2
+                if i == len(pts) - 2:
+                    mx, my = pts[-1]
+                path.quadTo(pts[i][0], pts[i][1], mx, my)
+        else:
+            for point in pts[1:]:
+                path.lineTo(*point)
+        anchor = sum(x for x, _ in pts) / len(pts)
+        ref = max(y for _, y in pts) if baseline is None else baseline
+        self._place(path, anchor, ref, frame)
+        self.canvas.drawPath(path, self._stroke_paint(width, strength * (1 - rng.next() * self.wobble * 0.1)))
+
+    def begin_formula(self, x: float, width: float, baseline: float, size: float) -> WordFrame:
+        """Formula butunicha bitta "so'z" kabi tebranadi (burilish juda kichik — formula uzun bo'lishi mumkin)."""
+        rng = self.rng
+        tilt = 0.004 * min(1.0, 4 * size / max(width, 1.0))
+        return WordFrame(
+            dy=rng.signed() * self.jitter * 0.4 + self.line_dy(x + width / 2),
+            angle=rng.signed() * self.wobble * tilt,
+            scale=1.0,
+            strength=1 - rng.next() * self.wobble * 0.06,
+            cx=x + width / 2,
+            cy=baseline - size * 0.3,
+        )

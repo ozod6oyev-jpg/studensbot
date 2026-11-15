@@ -71,6 +71,13 @@ def _load_library() -> tuple[str, dict[str, FontEntry]]:
 
 FALLBACK_FONT_ID, LIBRARY = _load_library()
 
+GREEK_FONT_ID = "mansalva"
+"""Yunon harflari (α, β, π, Δ…) to'liq bor qo'lyozma shrift — formulalarda zaxira sifatida."""
+
+
+def is_greek(ch: str) -> bool:
+    return "\u0370" <= ch <= "\u03ff"
+
 
 @dataclass(frozen=True)
 class ShapedGlyph:
@@ -88,8 +95,10 @@ class ShapedGlyph:
 class Font:
     """Bitta yuklangan shrift: shakllantirish va konturlar keshlanadi."""
 
-    def __init__(self, font_id: str, data: bytes) -> None:
+    def __init__(self, font_id: str, data: bytes, erode: float = 0.0) -> None:
         self.id = font_id
+        self.erode = erode
+        """Shtrixni har tomondan shuncha (em) ingichkalashtirish — qalin shriftni boshqalarga moslash."""
         self.entry = LIBRARY.get(font_id)
         self._hb_face = hb.Face(hb.Blob(data))
         self._hb_font = hb.Font(self._hb_face)
@@ -154,8 +163,21 @@ class Font:
         if raw is not None and not raw.isEmpty():
             result = skia.Path(raw)
             result.transform(skia.Matrix.Scale(1.0 / self.upem, 1.0 / self.upem))
+            if self.erode > 0:
+                result = _eroded(result, self.erode)
         self._paths[gid] = result
         return result
+
+
+def _eroded(path: skia.Path, amount: float) -> skia.Path:
+    """Konturni ichkariga `amount` (em) ga toraytiradi: chegara chizig'i shakldan ayiriladi."""
+    outline = skia.Path()
+    stroke = skia.Paint(Style=skia.Paint.kStroke_Style, StrokeWidth=amount * 2)
+    stroke.setStrokeJoin(skia.Paint.kRound_Join)
+    if not stroke.getFillPath(path, outline):
+        return path
+    thinner = skia.Op(path, outline, skia.PathOp.kDifference_PathOp)
+    return thinner if thinner is not None and not thinner.isEmpty() else path
 
 
 def font_path(entry: FontEntry) -> Path:
@@ -169,6 +191,13 @@ def load_font(font_id: str) -> Font:
     if entry is None:
         raise KeyError(f"Shrift topilmadi: {font_id}")
     return Font(font_id, font_path(entry).read_bytes())
+
+
+@cache
+def greek_font() -> Font:
+    """Formulalardagi yunon harflari uchun zaxira shrift (qalin shtrixi boshqalarga moslab ingichkalashtirilgan)."""
+    entry = LIBRARY[GREEK_FONT_ID]
+    return Font(GREEK_FONT_ID, font_path(entry).read_bytes(), erode=0.022)
 
 
 def resolve_font(font_id: str) -> tuple[Font, Font | None, list[str]]:
