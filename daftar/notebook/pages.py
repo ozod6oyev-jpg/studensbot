@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from multiprocessing import get_context
 from typing import Any
 
@@ -18,7 +19,8 @@ from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebo
 from daftar.engine.paper import Ruling, geometry, ruling
 from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
 from daftar.engine.style import PAGE_SIZES, Paper, PaperTones, format_for_paper
-from daftar.photo import Shot, Spread, book_look, photograph, shot_for
+from daftar.notebook.subjects import is_english
+from daftar.photo import BookLook, Shot, Spread, book_look, photograph, sheet_look, shot_for
 from daftar.store import Notebook, Prefs, side_style
 
 SCALE = 1.5
@@ -48,6 +50,7 @@ def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, pre
         wobble=base.wobble,
         math=base.math,
         drawing=base.drawing,
+        lone_names=not is_english(notebook.title),
         # Har betning tebranishi o'zgacha bo'lsin (bir xil urug' — bir xil "qo'l harakati").
         seed=(base.seed * 31 + idx) & 0x7FFFFFFF,
     )
@@ -69,7 +72,13 @@ def side_image(notebook: Notebook, idx: int, prefs: Prefs) -> Page:
 def shot_of(notebook: Notebook, idx: int, prefs: Prefs) -> Shot:
     side = notebook.sides[idx]
     day = int((side.created_at + 5 * 3600) // 86400)  # Toshkent vaqti bilan yozilgan kun
-    return shot_for(notebook.id, idx, side.text, day, prefs.light)
+    shot = shot_for(notebook.id, idx, side.text, day, prefs.light)
+    return replace(shot, white_sheet=notebook.paper == Paper.PLAIN)
+
+
+def _look_of(notebook: Notebook) -> BookLook:
+    look = book_look(notebook.id)
+    return sheet_look(look) if notebook.paper == Paper.PLAIN else look
 
 
 def _spread_page(notebook: Notebook, idx: int, prefs: Prefs, scale: float = PHOTO_SCALE) -> skia.Image | None:
@@ -79,7 +88,7 @@ def _spread_page(notebook: Notebook, idx: int, prefs: Prefs, scale: float = PHOT
     side = notebook.sides[idx] if idx < len(notebook.sides) else None
     # Yozilmagan betning chiziqlari shu daftarning oxirgi yozilgan betidagidek.
     snapshot = side.style if side else notebook.sides[-1].style if notebook.sides else None
-    style = style_for(notebook, idx, snapshot, prefs).with_(tones=book_look(notebook.id).tones)
+    style = style_for(notebook, idx, snapshot, prefs).with_(tones=_look_of(notebook).tones)
     return render_side_image(side.text if side else "", style, scale)
 
 
@@ -102,7 +111,7 @@ def _ruling_of(notebook: Notebook, idx: int, prefs: Prefs) -> Ruling:
 
 def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOTO_SIDE) -> skia.Image:
     """Shu bet ochiq turgan daftarning surati."""
-    look, shot = book_look(notebook.id), shot_of(notebook, idx, prefs)
+    look, shot = _look_of(notebook), shot_of(notebook, idx, prefs)
     size = PAGE_SIZES[format_for_paper(notebook.paper)]
     if notebook.paper == Paper.PLAIN:
         spread = Spread(None, _spread_page(notebook, idx, prefs), "right", size, loose=True)

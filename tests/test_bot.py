@@ -122,10 +122,8 @@ def h(tmp_path: Path) -> Harness:
     return Harness(tmp_path)
 
 
-def make_book(h: Harness, sheets: int = 12, paper: Paper = Paper.LINED, name: str = "Algebra") -> str:
-    h.press(ui.NewBook(sheets=sheets).pack())
-    h.press(ui.NewBook(sheets=sheets, paper=paper.value).pack())
-    h.text(name)
+def make_book(h: Harness, subject: str = "matematika", sheets: int = 12) -> str:
+    h.press(ui.NewBook(subject=subject, sheets=sheets).pack())
     active = h.store.active(OWNER)
     assert active is not None
     return active.id
@@ -149,43 +147,70 @@ def test_start_shows_main_keyboard(h: Harness):
 # ---------------------------------------------------------------------------- daftarlar
 
 
-def test_create_notebook_flow(h: Harness):
-    calls = h.press(ui.NewBook(sheets=36).pack())
-    assert "qog'oz" in texts(calls)
-    calls = h.press(ui.NewBook(sheets=36, paper="grid").pack())
-    assert "nomini yozing" in texts(calls)
-    calls = h.text("Geometriya")
-    assert "yaratildi" in texts(calls)
+def buttons(call: Any) -> list[str]:
+    return [b.text for row in call.reply_markup.inline_keyboard for b in row]
+
+
+def test_new_book_button_offers_the_five_subjects(h: Harness):
+    (reply,) = sent(h.text(ui.L.new_book), SendMessage)
+    names = [label.split(" ", 1)[1] for label in buttons(reply)]
+    assert names == ["Matematika", "Fizika", "Dinshunoslik", "Ingliz tili", "Kompyuter grafikasi"]
+
+
+@pytest.mark.parametrize(
+    ("subject", "title", "paper"),
+    [
+        ("matematika", "Matematika", Paper.GRID),
+        ("fizika", "Fizika", Paper.GRID),
+        ("dinshunoslik", "Dinshunoslik", Paper.LINED),
+        ("ingliz", "Ingliz tili", Paper.GRID),
+        ("grafika", "Kompyuter grafikasi", Paper.PLAIN),
+    ],
+)
+def test_subject_decides_name_and_paper(h: Harness, subject: str, title: str, paper: Paper):
+    calls = h.press(ui.NewBook(subject=subject).pack())
+    assert "Nechta varaq" in texts(calls) and h.store.notebooks(OWNER) == []
+    assert "yaratildi" in texts(h.press(ui.NewBook(subject=subject, sheets=36).pack()))
     notebook = h.store.active(OWNER)
-    assert notebook is not None and notebook.title == "Geometriya"
-    assert (notebook.sheets, notebook.paper) == (36, Paper.GRID)
+    assert notebook is not None
+    assert (notebook.title, notebook.sheets, notebook.paper) == (title, 36, paper)
 
 
-def test_exact_science_is_always_on_grid_paper(h: Harness):
-    h.press(ui.NewBook(sheets=12).pack())
-    h.press(ui.NewBook(sheets=12, paper="lined").pack())
-    assert "katak daftar" in texts(h.text("8-sinf Fizika"))
-    assert h.store.active(OWNER).paper == Paper.GRID  # type: ignore[union-attr]
+def test_second_book_of_a_subject_gets_a_number(h: Harness):
+    make_book(h, "fizika")
+    make_book(h, "fizika")
+    assert [n.title for n in h.store.notebooks(OWNER)] == ["Fizika", "Fizika 2"]
 
 
-def test_renaming_an_empty_notebook_to_a_science_switches_paper(h: Harness):
-    notebook_id = make_book(h, name="Ona tili")
-    assert h.store.notebook(notebook_id).paper == Paper.LINED  # type: ignore[union-attr]
+def test_renaming_an_empty_notebook_switches_paper(h: Harness):
+    notebook_id = make_book(h, "dinshunoslik")
     h.press(ui.Book(action="rename", id=notebook_id).pack())
     assert "katak" in texts(h.text("Matematika"))
     assert h.store.notebook(notebook_id).paper == Paper.GRID  # type: ignore[union-attr]
 
 
-def test_skip_name_gives_default_title(h: Harness):
-    h.press(ui.NewBook(sheets=12).pack())
-    h.press(ui.NewBook(sheets=12, paper="lined", skip_name=True).pack())
-    assert h.store.active(OWNER).title == "1-daftar"  # type: ignore[union-attr]
-
-
-def test_menu_button_during_naming_is_not_taken_as_name(h: Harness):
-    h.press(ui.NewBook(sheets=12).pack())
-    h.press(ui.NewBook(sheets=12, paper="lined").pack())
+def test_menu_button_during_renaming_is_not_taken_as_name(h: Harness):
+    notebook_id = make_book(h, "fizika")
+    h.press(ui.Book(action="rename", id=notebook_id).pack())
     h.text(ui.L.settings)
+    assert h.store.notebook(notebook_id).title == "Fizika"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("command", ["/yozish", "/daftarlar", "/yangi", "/sozlamalar", "/help", "/id"])
+def test_old_commands_point_to_buttons_and_are_not_written(h: Harness, command: str):
+    notebook_id = make_book(h)
+    assert "tugmalar" in texts(h.text(command))
+    assert h.store.notebook(notebook_id).used == 0  # type: ignore[union-attr]
+
+
+def test_only_start_is_in_the_command_menu():
+    from daftar.bot.__main__ import COMMANDS
+
+    assert [c.command for c in COMMANDS] == ["start"]
+
+
+def test_button_from_an_older_version_is_answered(h: Harness):
+    assert h.press("new:36:grid:1") != []
     assert h.store.notebooks(OWNER) == []
 
 
@@ -240,7 +265,7 @@ def test_skip_lines_position(h: Harness):
 
 
 def test_pdf_is_sent(h: Harness):
-    notebook_id = make_book(h, name="Fizika")
+    notebook_id = make_book(h, "fizika")
     h.text("F = ma")
     (document,) = sent(h.press(ui.Book(action="pdf", id=notebook_id).pack()), SendDocument)
     assert document.document.filename == "Fizika.pdf"

@@ -16,13 +16,8 @@ from daftar.bot.app import create_bot, create_dispatcher
 from daftar.config import Config
 from daftar.store import Store
 
-COMMANDS = [
-    BotCommand(command="yozish", description="Yozish joyi"),
-    BotCommand(command="daftarlar", description="Daftarlar"),
-    BotCommand(command="yangi", description="Yangi daftar"),
-    BotCommand(command="sozlamalar", description="Sozlamalar"),
-    BotCommand(command="help", description="Qo'llanma va formulalar"),
-]
+COMMANDS = [BotCommand(command="start", description="Botni boshlash")]
+"""Qolgan hamma narsa pastdagi tugmalarda."""
 
 
 async def configure_menu_button(bot: Bot, config: Config) -> None:

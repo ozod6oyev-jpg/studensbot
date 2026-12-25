@@ -138,6 +138,8 @@ class NotebookStyle:
     drawing: str = "pencil"
     """Jadval va shakllar: pencil — oddiy qalamda, pen — yozuv ruchkasida."""
     tones: PaperTones = PaperTones()
+    lone_names: bool = True
+    """Matndagi yakka bosh harf — nuqta nomi («A nuqta»). Ingliz tilida bu «I» yoki «A» so'zi."""
 
     def with_(self, **changes: object) -> NotebookStyle:
         return replace(self, **changes)  # type: ignore[arg-type]

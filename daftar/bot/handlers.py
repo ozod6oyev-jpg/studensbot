@@ -12,7 +12,7 @@ import random
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
@@ -20,15 +20,14 @@ from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup
 from daftar.bot import ui
 from daftar.bot.send import send_book, send_sides
 from daftar.engine.fonts import LIBRARY
-from daftar.engine.style import INKS, Paper
-from daftar.notebook import MAX_CHARS, Position, paper_for, write
+from daftar.engine.style import INKS
+from daftar.notebook import MAX_CHARS, SUBJECTS, Position, paper_for, write
 from daftar.notebook.gallery import font_pages, gallery_png
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Store
 
 
 class Naming(StatesGroup):
-    new_book = State()
     rename = State()
 
 
@@ -56,8 +55,10 @@ async def help_(message: Message, state: FSMContext) -> None:
     await message.answer(ui.help_text(), reply_markup=ui.main_keyboard())
 
 
-async def chat_id(message: Message) -> None:
-    await message.answer(f"Chat ID: {message.chat.id}")
+async def old_command(message: Message, state: FSMContext) -> None:
+    """`/yozish` kabi eski buyruqlar daftarga yozilib ketmasin."""
+    await state.clear()
+    await message.answer("Buyruqlar o'rniga pastdagi tugmalar ishlaydi 👇", reply_markup=ui.main_keyboard())
 
 
 async def list_books(message: Message, state: FSMContext, store: Store) -> None:
@@ -65,8 +66,8 @@ async def list_books(message: Message, state: FSMContext, store: Store) -> None:
     notebooks = store.notebooks(message.chat.id)
     if not notebooks:
         await message.answer(
-            "📚 Hali daftar yo'q. Birinchisini yarataylik — nechta varaq bo'lsin?",
-            reply_markup=ui.sheets_keyboard(),
+            "📚 Hali daftar yo'q. Birinchisini yarataylik — qaysi fandan?",
+            reply_markup=ui.subjects_keyboard(),
         )
         return
     await message.answer(
@@ -76,7 +77,7 @@ async def list_books(message: Message, state: FSMContext, store: Store) -> None:
 
 async def new_book(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer("➕ Yangi daftar — nechta varaq bo'lsin?", reply_markup=ui.sheets_keyboard())
+    await message.answer(ui.NEW_BOOK_TEXT, reply_markup=ui.subjects_keyboard())
 
 
 async def write_menu(message: Message, state: FSMContext, store: Store) -> None:
@@ -103,7 +104,7 @@ async def cb_list(query: CallbackQuery, store: Store) -> None:
     notebooks = store.notebooks(chat)
     await query.answer()
     if not notebooks:
-        await edit(query.message, "📚 Hali daftar yo'q. Nechta varaq bo'lsin?", ui.sheets_keyboard())  # type: ignore[arg-type]
+        await edit(query.message, "📚 Hali daftar yo'q. Qaysi fandan boshlaymiz?", ui.subjects_keyboard())  # type: ignore[arg-type]
         return
     await edit(query.message, "📚 Daftarlaringiz:", ui.books_keyboard(notebooks, store.active_id(chat)))  # type: ignore[arg-type]
 
@@ -201,7 +202,8 @@ async def got_rename(message: Message, state: FSMContext, store: Store) -> None:
         await message.answer("Nomni o'zgartirib bo'lmadi.", reply_markup=ui.main_keyboard())
         return
     paper = paper_for(message.text, notebook.paper)
-    note = ui.EXACT_NOTE if paper != notebook.paper and store.set_paper(notebook.id, paper) else ""
+    changed = paper != notebook.paper and store.set_paper(notebook.id, paper)
+    note = f"\n📄 Qog'ozi fanga moslandi: {ui.PAPER_LONG[paper]}." if changed else ""
     renamed = store.notebook(notebook.id)
     assert renamed is not None
     await message.answer(f"✅ Yangi nom: «{renamed.title}»{note}", reply_markup=ui.card_keyboard(renamed))
@@ -236,52 +238,30 @@ async def cb_delete_yes(query: CallbackQuery, callback_data: ui.Book, store: Sto
 
 
 async def cb_new(query: CallbackQuery, callback_data: ui.NewBook, state: FSMContext, store: Store) -> None:
-    chat = query.message.chat.id  # type: ignore[union-attr]
-    await query.answer()
-    if callback_data.sheets not in SHEET_CHOICES:
-        await edit(query.message, "➕ Yangi daftar — nechta varaq bo'lsin?", ui.sheets_keyboard())  # type: ignore[arg-type]
-        return
-    if not callback_data.paper:
-        await edit(
-            query.message,
-            f"➕ {callback_data.sheets} varaq — qog'oz turi?",
-            ui.paper_keyboard(callback_data.sheets),
-        )  # type: ignore[arg-type]
-        return
-    if callback_data.skip_name:
-        await state.clear()
-        await create_book(query.message, store, chat, callback_data.sheets, Paper(callback_data.paper), None)  # type: ignore[arg-type]
-        return
-    await state.set_state(Naming.new_book)
-    await state.update_data(sheets=callback_data.sheets, paper=callback_data.paper)
-    await edit(
-        query.message,  # type: ignore[arg-type]
-        f"➕ {callback_data.sheets} varaq, {ui.PAPER_LONG[Paper(callback_data.paper)]}.\n"
-        f"Daftar nomini yozing (masalan «Ona tili») yoki nomsiz qoldiring — «{store.default_title(chat)}».\n"
-        "Matematika, fizika kabi aniq fanlar daftari o'zi katak bo'ladi.",
-        ui.skip_name_keyboard(callback_data.sheets, callback_data.paper),
-    )
-
-
-async def got_book_name(message: Message, state: FSMContext, store: Store) -> None:
-    data = await state.get_data()
+    """Fan → varaqlar soni → daftar tayyor (qog'ozi va nomi fandan olinadi)."""
     await state.clear()
-    await create_book(
-        message, store, message.chat.id, int(data["sheets"]), Paper(data["paper"]), message.text
-    )
-
-
-async def create_book(
-    message: Message, store: Store, chat: int, sheets: int, paper: Paper, title: str | None
-) -> None:
-    chosen, paper = paper, paper_for(title, paper)
-    notebook = store.create_notebook(chat, sheets, paper, title)
+    await query.answer()
+    subject = SUBJECTS.get(callback_data.subject)
+    if subject is None:
+        await edit(query.message, ui.NEW_BOOK_TEXT, ui.subjects_keyboard())  # type: ignore[arg-type]
+        return
+    if callback_data.sheets not in SHEET_CHOICES:
+        await edit(
+            query.message,  # type: ignore[arg-type]
+            f"{subject.icon} {subject.title} — {ui.PAPER_LONG[subject.paper]}. Nechta varaq bo'lsin?",
+            ui.sheets_keyboard(subject),
+        )
+        return
+    chat = query.message.chat.id  # type: ignore[union-attr]
+    title = store.free_title(chat, subject.title)
+    notebook = store.create_notebook(chat, callback_data.sheets, subject.paper, title)
     store.set_active(chat, notebook.id)
     store.save_state(chat, {})
-    await message.answer(
-        f"✅ «{notebook.title}» yaratildi ({sheets} varaq, {ui.PAPER_LONG[paper]}) va tanlandi."
-        f"{ui.EXACT_NOTE if paper != chosen else ''}\n"
-        "Endi matn yuboring — men uni daftarga yozaman. 📝",
+    # Tugmalar olib tashlanadi: qayta bosilsa, ikkinchi daftar yaratilib qolmasin.
+    await edit(query.message, f"{subject.icon} {subject.title} — {notebook.sheets} varaq")  # type: ignore[arg-type]
+    await query.message.answer(  # type: ignore[union-attr]
+        f"✅ «{notebook.title}» yaratildi ({notebook.sheets} varaq, {ui.PAPER_LONG[notebook.paper]}) "
+        "va tanlandi.\nEndi matn yuboring — men uni daftarga yozaman. 📝",
         reply_markup=ui.main_keyboard(),
     )
 
@@ -331,6 +311,10 @@ async def cb_settings_menu(query: CallbackQuery, callback_data: ui.Set, store: S
     await edit(
         query.message, ui.SUBMENU_TEXT[callback_data.value], ui.SUBMENU_KEYBOARD[callback_data.value](prefs)
     )  # type: ignore[arg-type]
+
+
+async def cb_chat_id(query: CallbackQuery) -> None:
+    await query.answer(f"Chat ID: {query.message.chat.id}", show_alert=True)  # type: ignore[union-attr]
 
 
 async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: Store) -> None:
@@ -417,7 +401,9 @@ async def write_text(message: Message, store: Store, bot: Bot, state: FSMContext
     chat = message.chat.id
     text = message.text or ""
     if text.startswith("/"):
-        await message.answer("Bunday buyruq yo'q. Yordam: /help", reply_markup=ui.main_keyboard())
+        await message.answer(
+            "Buyruqlar o'rniga pastdagi tugmalar ishlaydi 👇", reply_markup=ui.main_keyboard()
+        )
         return
     notebook = store.active(chat)
     if notebook is None:
@@ -428,7 +414,7 @@ async def write_text(message: Message, store: Store, bot: Bot, state: FSMContext
             )
         else:
             await message.answer(
-                "Avval daftar yarataylik — nechta varaq bo'lsin?", reply_markup=ui.sheets_keyboard()
+                "Avval daftar yarataylik — qaysi fandan?", reply_markup=ui.subjects_keyboard()
             )
         return
 
@@ -469,6 +455,11 @@ async def write_text(message: Message, store: Store, bot: Bot, state: FSMContext
     await message.answer("\n".join(lines), reply_markup=ui.after_write_keyboard(updated))
 
 
+async def stale_button(query: CallbackQuery) -> None:
+    """Botning eski versiyasidan qolgan tugma."""
+    await query.answer("Bu tugma eskirgan — pastdagi menyudan qayta oching.", show_alert=True)
+
+
 async def other_content(message: Message) -> None:
     await message.answer(
         "Hozircha matn qabul qilaman — matnni xabar qilib yuboring. 📝", reply_markup=ui.main_keyboard()
@@ -479,16 +470,11 @@ def routers() -> list[Router]:
     """Routerlar har dispatcher uchun yangidan yig'iladi (aiogram routerni bir marta ulashga ruxsat beradi)."""
     menu, books, settings, writing = (Router(name=name) for name in ("menu", "books", "settings", "writing"))
     menu.message.register(start, CommandStart())
-    menu.message.register(help_, Command("help"))
+    menu.message.register(old_command, F.text.regexp(r"^/[A-Za-z]\w*(@\w+)?$"))
     menu.message.register(help_, F.text == ui.L.help)
-    menu.message.register(chat_id, Command("id"))
-    menu.message.register(list_books, Command("daftarlar"))
     menu.message.register(list_books, F.text == ui.L.books)
-    menu.message.register(new_book, Command("yangi"))
     menu.message.register(new_book, F.text == ui.L.new_book)
-    menu.message.register(write_menu, Command("yozish"))
     menu.message.register(write_menu, F.text == ui.L.write)
-    menu.message.register(settings_menu, Command("sozlamalar"))
     menu.message.register(settings_menu, F.text == ui.L.settings)
     books.callback_query.register(cb_list, ui.Book.filter(F.action == "list"))
     books.callback_query.register(cb_open, ui.Book.filter(F.action == "open"))
@@ -501,7 +487,6 @@ def routers() -> list[Router]:
     books.callback_query.register(cb_delete, ui.Book.filter(F.action == "delete"))
     books.callback_query.register(cb_delete_yes, ui.Book.filter(F.action == "delete_yes"))
     books.callback_query.register(cb_new, ui.NewBook.filter())
-    books.message.register(got_book_name, Naming.new_book, F.text, ~F.text.in_(ui.MENU_LABELS))
     books.callback_query.register(cb_position, ui.Pos.filter())
     settings.callback_query.register(cb_settings_menu, ui.Set.filter(F.key == "menu"))
     settings.callback_query.register(
@@ -525,7 +510,9 @@ def routers() -> list[Router]:
             )
         ),
     )
+    settings.callback_query.register(cb_chat_id, ui.Set.filter(F.key == "chat_id"))
     settings.callback_query.register(cb_font_page, ui.Set.filter(F.key == "font_page"))
     writing.message.register(write_text, StateFilter(None), F.text)
     writing.message.register(other_content, StateFilter(None))
+    writing.callback_query.register(stale_button)
     return [menu, books, settings, writing]

@@ -148,7 +148,8 @@ class Builder:
             return "".join(print_form(ch) for ch in text)
         if self.shouting:
             return text
-        return _NAME.sub(lambda match: "".join(print_form(ch) for ch in match.group()), text)
+        names = _NAME if self.style.lone_names else _LONG_NAME
+        return names.sub(lambda match: "".join(print_form(ch) for ch in match.group()), text)
 
     def _font_for(self, ch: str) -> Font | None:
         if self.print_font is not None and is_print_form(ch):
@@ -392,6 +393,7 @@ class Builder:
         return self.plain_word(word)
 
     def plain_word(self, word: str) -> Atom | None:
+        literal = bool(_ENGLISH_APOSTROPHE.search(word))
         word = self.printed(word)
         size = self.size
         factor = self.stretch * self.tracking
@@ -404,7 +406,7 @@ class Builder:
                 cursor += advance
                 continue
             start = cursor
-            for glyph in run.font.shape(run.text):
+            for glyph in run.font.shape(run.text, literal):
                 advance = glyph.advance * size * factor
                 # `glyph.x` — run boshidan (kerning va siljish bilan) hisoblangan joy.
                 pieces.append((run.font, glyph.gid, start + glyph.x * size * factor, advance))
@@ -486,11 +488,13 @@ def _draw_nothing(pen: Pen, x: float, baseline: float) -> None:
 
 # ---------------------------------------------------------------------------- katak daftar
 
-_NAME = re.compile(
-    r"(?<![\w'ʻʼ‘’`])(?:[A-Z]{2,4}(?=(?:ning|ni|ga|da|dan|li|lar\w*)?(?![\w'ʻʼ‘’`]))"
-    r"|[A-TV-Z](?![\w'ʻʼ‘’`.\-]))"
-)
+_LONG = r"[A-Z]{2,4}(?=(?:ning|ni|ga|da|dan|li|lar\w*)?(?![\w'ʻʼ‘’`]))"
+_LONG_NAME = re.compile(rf"(?<![\w'ʻʼ‘’`]){_LONG}")
+_NAME = re.compile(rf"(?<![\w'ʻʼ‘’`])(?:{_LONG}|[A-TV-Z](?![\w'ʻʼ‘’`.\-]))")
 """Matndagi nomlar: AB, ABC, ABning yoki yakka harf (`A nuqta`). «U» — olmosh, «A.» — ism bosh harfi."""
+
+_ENGLISH_APOSTROPHE = re.compile(r"[ogOG]['’](?:s|d|ll|ve|re)\b|\b[oO]['’]clock\b|\bO['’][A-Z][a-z]+")
+"""Inglizcha apostrof: dog's, who'll, o'clock — bu yerda o', g' o'zbekcha harf emas."""
 
 _NUMBER_OR_CHAR = re.compile(r"\d+(?:[.,]\d+)*|.")
 _OPERATOR = re.compile(r"[+−=×·:÷<>≤≥≠]")

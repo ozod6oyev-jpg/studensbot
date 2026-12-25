@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from daftar.engine.style import PaperTones
 
@@ -82,6 +82,8 @@ class Shot:
     noise: float
     hand_shadow: bool
     """Suratga olayotgan odamning yumshoq soyasi tushganmi."""
+    white_sheet: bool = False
+    """Kadrda oq A4 varaq: telefon oq balansini va yorug'likni shu varaqqa moslaydi."""
 
 
 def book_look(book_id: str) -> BookLook:
@@ -107,6 +109,12 @@ def book_look(book_id: str) -> BookLook:
         fan=rng.uniform(0.6, 1.4),
         dip=rng.uniform(11, 19),
     )
+
+
+def sheet_look(look: BookLook) -> BookLook:
+    """A4 varaq — oppoq printer qog'ozi (daftar qog'ozi kabi sarg'ish emas)."""
+    level = 251 + look.seed % 4
+    return replace(look, tones=replace(look.tones, paper=(level, level, level)))
 
 
 def shot_for(book_id: str, side: int, content: str, day: int, light: str = "auto") -> Shot:

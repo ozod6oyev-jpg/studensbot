@@ -659,6 +659,9 @@ def _develop(photo: skia.Image, shot: Shot, rng: np.random.Generator) -> np.ndar
         gain = 1.05 - 0.10 * np.clip(distance - 0.2, 0, 1.4)
         balance = np.array([1 + 0.012 * shot.warmth, 1.0, 0.992 - 0.03 * shot.warmth], np.float32)
         grain = 1.2 * shot.noise
+    if shot.white_sheet:
+        gain = 0.45 * gain + (0.66 if evening else 0.64)
+        balance = 1 + (balance - 1) * 0.12
     gain += 0.012 * noise(rng, width, height, width / 2.5, height / 2.5)
     gain *= 1 - (0.12 if evening else 0.07) * middle[:, :, 0] * 2
     if shot.hand_shadow:

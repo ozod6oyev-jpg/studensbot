@@ -1,10 +1,32 @@
-"""Daftar nomidan fanni bilish: aniq fanlar doim katak daftarga yoziladi."""
+"""Fanlar: har fanning daftari qanday qog'ozda bo'lishi oldindan belgilangan."""
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from daftar.engine.style import Paper
+
+
+@dataclass(frozen=True)
+class Subject:
+    id: str
+    title: str
+    icon: str
+    paper: Paper
+
+
+SUBJECTS: dict[str, Subject] = {
+    subject.id: subject
+    for subject in (
+        Subject("matematika", "Matematika", "📐", Paper.GRID),
+        Subject("fizika", "Fizika", "🧲", Paper.GRID),
+        Subject("dinshunoslik", "Dinshunoslik", "📜", Paper.LINED),
+        Subject("ingliz", "Ingliz tili", "🇬🇧", Paper.GRID),
+        Subject("grafika", "Kompyuter grafikasi", "🖥", Paper.PLAIN),
+    )
+}
+"""«Yangi daftar» tugmasida chiqadigan fanlar (shu tartibda)."""
 
 _EXACT = re.compile(
     r"\b(?:mat[ei]m|algebr|geometr|fizik|kimyo|ximiya|arifmet|trigonometr|stereometr|planimetr|informat|"
@@ -13,6 +35,7 @@ _EXACT = re.compile(
     r"астроном|статистик|чизмачилик|черчени)",
     re.IGNORECASE,
 )
+_ENGLISH = re.compile(r"\b(?:ingliz|english|инглиз|англий)", re.IGNORECASE)
 
 
 def is_exact_science(title: str | None) -> bool:
@@ -20,6 +43,14 @@ def is_exact_science(title: str | None) -> bool:
     return bool(title) and bool(_EXACT.search(title))
 
 
+def is_english(title: str | None) -> bool:
+    return bool(title) and bool(_ENGLISH.search(title))
+
+
 def paper_for(title: str | None, chosen: Paper) -> Paper:
-    """Aniq fan daftari — katak. Toza A4 daftar emas, varaq: u ataylab tanlansa, o'zgarmaydi."""
+    """Shu nomdagi daftarning qog'ozi: ro'yxatdagi fanlarniki aniq, boshqa aniq fanlar esa — katak."""
+    name = (title or "").strip().casefold()
+    for subject in SUBJECTS.values():
+        if name.startswith(subject.title.casefold()):
+            return subject.paper
     return Paper.GRID if chosen == Paper.LINED and is_exact_science(title) else chosen

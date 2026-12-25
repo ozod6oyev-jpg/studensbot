@@ -8,6 +8,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from daftar.engine.fonts import CATEGORIES, LIBRARY
 from daftar.engine.style import INKS, Paper
+from daftar.notebook import SUBJECTS, Subject
 from daftar.notebook.gallery import PAGE_SIZE, font_pages
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Prefs
@@ -50,9 +51,8 @@ class Book(CallbackData, prefix="nb"):
 
 
 class NewBook(CallbackData, prefix="new"):
+    subject: str = ""
     sheets: int = 0
-    paper: str = ""
-    skip_name: bool = False
 
 
 class Pos(CallbackData, prefix="pos"):
@@ -64,15 +64,13 @@ class Pos(CallbackData, prefix="pos"):
 class Set(CallbackData, prefix="set"):
     key: str
     """menu | ink | font | font_page | size | gap | wobble | math | send | shuffle |
-    view | light | drawing"""
+    view | light | drawing | chat_id"""
     value: str = ""
 
 
 # ---------------------------------------------------------------------------- yozuv sozlamalari
 
-PAPER_NAMES = {Paper.LINED: "Yo'l-yo'l", Paper.GRID: "Katak", Paper.PLAIN: "Toza (A4)"}
 PAPER_LONG = {Paper.LINED: "yo'l-yo'l daftar", Paper.GRID: "katak daftar", Paper.PLAIN: "toza (A4) varaq"}
-EXACT_NOTE = "\n📐 Aniq fan bo'lgani uchun katak daftar qilindi."
 VIEWS = {"photo": "daftar surati", "scan": "toza varaq"}
 DRAWINGS = {"pencil": "qalamda", "pen": "ruchkada"}
 SIZES = (26, 30, 34, 38, 42, 46, 52)
@@ -101,7 +99,7 @@ def welcome() -> str:
         [
             "👋 Assalomu alaykum! Matningizni haqiqiy daftar varaqasidek qo'lda yozib beraman.",
             "",
-            f"{L.new_book} — daftar yaratish (12/36/48/96 varaq, qog'oz turi, nom).",
+            f"{L.new_book} — fanni va varaqlar sonini tanlaysiz, qog'ozi fanga mos bo'ladi.",
             f"{L.write} — yozish joyini tanlash; keyin shunchaki matn yuborasiz.",
             f"{L.books} — daftarlar: yozish, PDF, orqaga qaytarish, nom, o'chirish.",
             f"{L.settings} — siyoh, {len(LIBRARY)} shrift, o'lcham, qator oralig'i, matematika.",
@@ -259,25 +257,23 @@ def position_keyboard(state: dict) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def sheets_keyboard() -> InlineKeyboardMarkup:
+NEW_BOOK_TEXT = "➕ Yangi daftar — qaysi fandan?"
+
+
+def subjects_keyboard() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for subject in SUBJECTS.values():
+        kb.button(text=f"{subject.icon} {subject.title}", callback_data=NewBook(subject=subject.id))
+    kb.adjust(2, 2, 1)
+    return kb.as_markup()
+
+
+def sheets_keyboard(subject: Subject) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for sheets in SHEET_CHOICES:
-        kb.button(text=f"{sheets} varaq", callback_data=NewBook(sheets=sheets))
-    kb.adjust(4)
-    return kb.as_markup()
-
-
-def paper_keyboard(sheets: int) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    for paper, name in PAPER_NAMES.items():
-        kb.button(text=name, callback_data=NewBook(sheets=sheets, paper=paper.value))
-    kb.adjust(3)
-    return kb.as_markup()
-
-
-def skip_name_keyboard(sheets: int, paper: str) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    kb.button(text="⏭ Nomsiz qoldirish", callback_data=NewBook(sheets=sheets, paper=paper, skip_name=True))
+        kb.button(text=f"{sheets} varaq", callback_data=NewBook(subject=subject.id, sheets=sheets))
+    kb.button(text="⬅️ Fanlar", callback_data=NewBook())
+    kb.adjust(len(SHEET_CHOICES), 1)
     return kb.as_markup()
 
 
@@ -306,6 +302,7 @@ def settings_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
     )
     kb.button(text="💡 Yorug'lik", callback_data=Set(key="menu", value="light"))
     kb.button(text="🎲 Boshqacha yozsin", callback_data=Set(key="shuffle"))
+    kb.button(text="🆔 Chat ID", callback_data=Set(key="chat_id"))
     kb.adjust(2)
     return kb.as_markup()
 

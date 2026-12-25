@@ -9,14 +9,17 @@ from daftar.notebook.pages import (
     side_label,
     style_for,
 )
-from daftar.notebook.subjects import is_exact_science, paper_for
+from daftar.notebook.subjects import SUBJECTS, Subject, is_english, is_exact_science, paper_for
 from daftar.notebook.writer import MAX_CHARS, Position, WriteResult, plan, write
 
 __all__ = [
     "MAX_CHARS",
+    "SUBJECTS",
     "Position",
+    "Subject",
     "WriteResult",
     "book_pdf",
+    "is_english",
     "is_exact_science",
     "paper_for",
     "plan",

@@ -69,3 +69,17 @@ def test_word_stays_in_one_piece_on_paper():
     columns = np.flatnonzero(ink.any(axis=0))
     assert columns.size > 200
     assert np.diff(columns).max() == 1
+
+
+def test_english_apostrophe_is_not_an_uzbek_letter():
+    font = load_font("husnixat")
+    assert len(font.shape("dog's", literal=True)) == 5
+    assert len(font.shape("bog'")) == 3
+
+
+def test_apostrophe_after_a_capital_is_clear_of_its_hook():
+    font = load_font("husnixat")
+    capital, apostrophe, _ = font.shape("I'm")
+    sized = skia.Font(font.typeface, 1000)
+    edge = capital.x * 1000 + sized.getBounds([capital.gid])[0].right()
+    assert apostrophe.x * 1000 + sized.getBounds([apostrophe.gid])[0].left() > edge

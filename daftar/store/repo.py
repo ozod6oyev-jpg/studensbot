@@ -142,6 +142,15 @@ class Store:
             number += 1
         return f"{number}-daftar"
 
+    def free_title(self, chat_id: int, title: str) -> str:
+        """Shu nomli daftar bor bo'lsa — «Fizika 2», «Fizika 3»…"""
+        taken = {n.title for n in self.notebooks(chat_id)}
+        number, free = 1, title
+        while free in taken:
+            number += 1
+            free = f"{title} {number}"
+        return free
+
     def create_notebook(
         self,
         chat_id: int,

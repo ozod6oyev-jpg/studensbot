@@ -153,27 +153,44 @@ class Font:
     def has(self, ch: str) -> bool:
         return ord(ch) in self._codepoints
 
-    def shape(self, text: str) -> list[ShapedGlyph]:
-        """Matnni shakllantiradi: kerning, ligatura va kontekstli muqobillar qo'llanadi."""
+    def shape(self, text: str, literal: bool = False) -> list[ShapedGlyph]:
+        """Matnni shakllantiradi: kerning, ligatura va kontekstli muqobillar qo'llanadi.
+
+        `literal` — apostrof harfga qo'shilmaydi (inglizcha «dog's», «o'clock»)."""
         buffer = hb.Buffer()
         buffer.add_str(text)
         buffer.guess_segment_properties()
-        hb.shape(self._hb_font, buffer, {"kern": True, "liga": True, "calt": True})
+        features = {"kern": True, "liga": True, "calt": True}
+        if literal:
+            features["ccmp"] = False
+        hb.shape(self._hb_font, buffer, features)
         scale = 1.0 / self.upem
         glyphs: list[ShapedGlyph] = []
         cursor = 0.0
         for info, pos in zip(buffer.glyph_infos, buffer.glyph_positions, strict=True):
+            at = info.cluster
+            if glyphs and text[at] in "'’" and at and text[at - 1].isupper():
+                # Bosh harfning yuqori ilmog'i apostrofni yopib qo'ymasin («I'm»).
+                before = glyphs[-1]
+                hook = before.x * self.upem + self._bounds(before.gid).right() + 0.03 * self.upem
+                gap = max(0.0, hook - cursor - self._bounds(info.codepoint).left())
+            else:
+                gap = 0.0
             glyphs.append(
                 ShapedGlyph(
                     gid=info.codepoint,
-                    x=(cursor + pos.x_offset) * scale,
+                    x=(cursor + gap + pos.x_offset) * scale,
                     y=pos.y_offset * scale,
-                    advance=pos.x_advance * scale,
+                    advance=(gap + pos.x_advance) * scale,
                     cluster=info.cluster,
                 )
             )
-            cursor += pos.x_advance
+            cursor += gap + pos.x_advance
         return glyphs
+
+    def _bounds(self, gid: int) -> skia.Rect:
+        """Belgi chegarasi (shrift birligida)."""
+        return self._sk_font.getBounds([gid])[0]
 
     def advance(self, text: str) -> float:
         """Matn kengligi (em)."""
