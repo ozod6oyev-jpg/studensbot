@@ -161,6 +161,21 @@ def test_create_notebook_flow(h: Harness):
     assert (notebook.sheets, notebook.paper) == (36, Paper.GRID)
 
 
+def test_exact_science_is_always_on_grid_paper(h: Harness):
+    h.press(ui.NewBook(sheets=12).pack())
+    h.press(ui.NewBook(sheets=12, paper="lined").pack())
+    assert "katak daftar" in texts(h.text("8-sinf Fizika"))
+    assert h.store.active(OWNER).paper == Paper.GRID  # type: ignore[union-attr]
+
+
+def test_renaming_an_empty_notebook_to_a_science_switches_paper(h: Harness):
+    notebook_id = make_book(h, name="Ona tili")
+    assert h.store.notebook(notebook_id).paper == Paper.LINED  # type: ignore[union-attr]
+    h.press(ui.Book(action="rename", id=notebook_id).pack())
+    assert "katak" in texts(h.text("Matematika"))
+    assert h.store.notebook(notebook_id).paper == Paper.GRID  # type: ignore[union-attr]
+
+
 def test_skip_name_gives_default_title(h: Harness):
     h.press(ui.NewBook(sheets=12).pack())
     h.press(ui.NewBook(sheets=12, paper="lined", skip_name=True).pack())

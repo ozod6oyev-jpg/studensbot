@@ -76,6 +76,7 @@ uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 
 - `# Sarlavha` — o'rtada; `\qalam{matn}` — oddiy qalamda.
 - Jadval: `| a | b |` qatorlari. Shakl: `[uchburchak ABC AB=3 BC=5 AC=4]`, grafik: `[grafik y=x^2 x=-3..3]`.
+- Nomi aniq fan bo'lgan daftar (matematika, algebra, fizika, kimyo…) yo'l-yo'l tanlansa ham katak bo'ladi.
 - Betlar odatda ochiq daftar surati bo'lib chiqadi; sozlamada «toza varaq» tanlansa — tekis varaq va vektor PDF.
 
 ## Server

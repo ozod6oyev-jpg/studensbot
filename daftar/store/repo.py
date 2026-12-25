@@ -178,6 +178,15 @@ class Store:
         cursor = self.conn.execute("UPDATE notebooks SET title = ? WHERE id = ?", (cleaned, notebook_id))
         return cursor.rowcount == 1
 
+    def set_paper(self, notebook_id: str, paper: Paper) -> bool:
+        """Qog'oz turini almashtiradi — faqat bo'sh daftarda: yozilgan betlar boshqa qatorlarga ko'chmaydi."""
+        cursor = self.conn.execute(
+            "UPDATE notebooks SET paper = ? WHERE id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM sides WHERE notebook_id = notebooks.id)",
+            (Paper(paper).value, notebook_id),
+        )
+        return cursor.rowcount == 1
+
     def delete(self, notebook_id: str) -> bool:
         with self.tx():
             self.conn.execute(

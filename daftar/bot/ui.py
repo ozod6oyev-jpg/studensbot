@@ -72,6 +72,7 @@ class Set(CallbackData, prefix="set"):
 
 PAPER_NAMES = {Paper.LINED: "Yo'l-yo'l", Paper.GRID: "Katak", Paper.PLAIN: "Toza (A4)"}
 PAPER_LONG = {Paper.LINED: "yo'l-yo'l daftar", Paper.GRID: "katak daftar", Paper.PLAIN: "toza (A4) varaq"}
+EXACT_NOTE = "\n📐 Aniq fan bo'lgani uchun katak daftar qilindi."
 VIEWS = {"photo": "daftar surati", "scan": "toza varaq"}
 DRAWINGS = {"pencil": "qalamda", "pen": "ruchkada"}
 SIZES = (26, 30, 34, 38, 42, 46, 52)

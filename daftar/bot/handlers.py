@@ -21,7 +21,7 @@ from daftar.bot import ui
 from daftar.bot.send import send_book, send_sides
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS, Paper
-from daftar.notebook import MAX_CHARS, Position, write
+from daftar.notebook import MAX_CHARS, Position, paper_for, write
 from daftar.notebook.gallery import font_pages, gallery_png
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Store
@@ -200,9 +200,11 @@ async def got_rename(message: Message, state: FSMContext, store: Store) -> None:
     if notebook is None or not store.rename(notebook.id, message.text or ""):
         await message.answer("Nomni o'zgartirib bo'lmadi.", reply_markup=ui.main_keyboard())
         return
+    paper = paper_for(message.text, notebook.paper)
+    note = ui.EXACT_NOTE if paper != notebook.paper and store.set_paper(notebook.id, paper) else ""
     renamed = store.notebook(notebook.id)
     assert renamed is not None
-    await message.answer(f"✅ Yangi nom: «{renamed.title}»", reply_markup=ui.card_keyboard(renamed))
+    await message.answer(f"✅ Yangi nom: «{renamed.title}»{note}", reply_markup=ui.card_keyboard(renamed))
 
 
 async def cb_delete(query: CallbackQuery, callback_data: ui.Book, store: Store) -> None:
@@ -255,7 +257,8 @@ async def cb_new(query: CallbackQuery, callback_data: ui.NewBook, state: FSMCont
     await edit(
         query.message,  # type: ignore[arg-type]
         f"➕ {callback_data.sheets} varaq, {ui.PAPER_LONG[Paper(callback_data.paper)]}.\n"
-        f"Daftar nomini yozing (masalan «Algebra») yoki nomsiz qoldiring — «{store.default_title(chat)}».",
+        f"Daftar nomini yozing (masalan «Ona tili») yoki nomsiz qoldiring — «{store.default_title(chat)}».\n"
+        "Matematika, fizika kabi aniq fanlar daftari o'zi katak bo'ladi.",
         ui.skip_name_keyboard(callback_data.sheets, callback_data.paper),
     )
 
@@ -271,11 +274,13 @@ async def got_book_name(message: Message, state: FSMContext, store: Store) -> No
 async def create_book(
     message: Message, store: Store, chat: int, sheets: int, paper: Paper, title: str | None
 ) -> None:
+    chosen, paper = paper, paper_for(title, paper)
     notebook = store.create_notebook(chat, sheets, paper, title)
     store.set_active(chat, notebook.id)
     store.save_state(chat, {})
     await message.answer(
-        f"✅ «{notebook.title}» yaratildi ({sheets} varaq, {ui.PAPER_LONG[paper]}) va tanlandi.\n"
+        f"✅ «{notebook.title}» yaratildi ({sheets} varaq, {ui.PAPER_LONG[paper]}) va tanlandi."
+        f"{ui.EXACT_NOTE if paper != chosen else ''}\n"
         "Endi matn yuboring — men uni daftarga yozaman. 📝",
         reply_markup=ui.main_keyboard(),
     )
