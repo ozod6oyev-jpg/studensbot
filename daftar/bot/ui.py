@@ -9,7 +9,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from daftar.engine.fonts import CATEGORIES, LIBRARY
 from daftar.engine.style import INKS, Paper
 from daftar.notebook.gallery import PAGE_SIZE, font_pages
-from daftar.photo import LIGHTS, WATERMARKS
+from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Prefs
 
 # ---------------------------------------------------------------------------- pastki menyu
@@ -64,7 +64,7 @@ class Pos(CallbackData, prefix="pos"):
 class Set(CallbackData, prefix="set"):
     key: str
     """menu | ink | font | font_page | size | gap | wobble | math | send | shuffle |
-    view | light | mark | drawing"""
+    view | light | drawing"""
     value: str = ""
 
 
@@ -161,7 +161,7 @@ def settings_text(prefs: Prefs) -> str:
             f"• Matematika: {'yoniq' if prefs.math else 'o`chiq'} • Yuborish: "
             + ("fayl" if prefs.send_as == "file" else "rasm"),
             f"• Ko'rinish: {VIEWS[prefs.view]} • Yorug'lik: {LIGHTS[prefs.light]}",
-            f"• Suv belgisi: {WATERMARKS[prefs.watermark]} • Shakl va jadval: {DRAWINGS[prefs.drawing]}",
+            f"• Shakl va jadval: {DRAWINGS[prefs.drawing]}",
         ]
     ).replace("`", "'")
 
@@ -303,7 +303,6 @@ def settings_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
         callback_data=Set(key="drawing", value="pen" if prefs.drawing == "pencil" else "pencil"),
     )
     kb.button(text="💡 Yorug'lik", callback_data=Set(key="menu", value="light"))
-    kb.button(text="📱 Suv belgisi", callback_data=Set(key="menu", value="mark"))
     kb.button(text="🎲 Boshqacha yozsin", callback_data=Set(key="shuffle"))
     kb.adjust(2)
     return kb.as_markup()
@@ -370,10 +369,6 @@ def light_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
     return _choice_keyboard("light", LIGHTS, prefs.light, 3)
 
 
-def watermark_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
-    return _choice_keyboard("mark", WATERMARKS, prefs.watermark, 2)
-
-
 def font_keyboard(prefs: Prefs, page: int) -> InlineKeyboardMarkup:
     pages = font_pages()
     kb = InlineKeyboardBuilder()
@@ -399,7 +394,6 @@ SUBMENU_TEXT = {
     "gap": "📏 Qatorlar oralig'ini tanlang:",
     "wobble": "〰️ Qo'l tebranishi — yozuv qanchalik «jonli» bo'lsin:",
     "light": "💡 Surat qachon olingandek bo'lsin? Avto — daftar va kunga qarab o'zi tanlaydi:",
-    "mark": "📱 Surat pastidagi telefon yozuvi. Avto — ba'zi daftarda bo'ladi, ba'zisida yo'q:",
 }
 SUBMENU_KEYBOARD = {
     "ink": ink_keyboard,
@@ -407,5 +401,4 @@ SUBMENU_KEYBOARD = {
     "gap": gap_keyboard,
     "wobble": wobble_keyboard,
     "light": light_keyboard,
-    "mark": watermark_keyboard,
 }

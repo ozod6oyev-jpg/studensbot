@@ -31,8 +31,7 @@ studensbot/
 │   ├── photo/             daftar surati
 │   │   ├── look.py        unikallik: daftar ko'rinishi va surat sharoiti (daftar ID'sidan)
 │   │   ├── scene.py       ochiq daftar, betlar egilishi, kamera, yorug'lik
-│   │   ├── texture.py     qog'oz sirti va stol
-│   │   └── watermark.py   telefon suv belgisi
+│   │   └── texture.py     qog'oz sirti va stol
 │   └── engine/            qo'lyozma dvigateli
 │       ├── style.py       qog'oz, siyoh, format, uslub
 │       ├── fonts.py       shriftlar: HarfBuzz shakllantirish, Skia konturlar

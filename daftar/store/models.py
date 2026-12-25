@@ -8,7 +8,7 @@ from typing import Any
 
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS, RANGES, Paper
-from daftar.photo.look import LIGHTS, WATERMARKS
+from daftar.photo.look import LIGHTS
 
 SHEET_CHOICES = (12, 36, 48, 96)
 TITLE_MAX = 40
@@ -44,7 +44,6 @@ class Prefs:
     view: str = "photo"
     """photo — ochiq daftar surati, scan — tekis toza varaq."""
     light: str = "auto"
-    watermark: str = "auto"
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -67,7 +66,6 @@ class Prefs:
             drawing=raw.get("drawing") if raw.get("drawing") in ("pencil", "pen") else base.drawing,
             view=raw.get("view") if raw.get("view") in ("photo", "scan") else base.view,
             light=raw.get("light") if raw.get("light") in LIGHTS else base.light,
-            watermark=raw.get("watermark") if raw.get("watermark") in WATERMARKS else base.watermark,
         )
 
 

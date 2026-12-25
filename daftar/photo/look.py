@@ -15,31 +15,6 @@ from daftar.engine.style import PaperTones
 RGB = tuple[int, int, int]
 
 LIGHTS = {"auto": "Avto", "day": "Kunduzi", "evening": "Kechqurun"}
-WATERMARKS = {
-    "auto": "Avto",
-    "off": "Belgisiz",
-    "galaxy": "Galaxy",
-    "redmi": "Redmi",
-    "poco": "POCO",
-    "honor": "HONOR",
-    "realme": "realme",
-    "tecno": "TECNO",
-}
-MODELS = {
-    "galaxy": (
-        "Galaxy A15",
-        "Galaxy A25 5G",
-        "Galaxy A34 5G",
-        "Galaxy A54 5G",
-        "Galaxy S21 FE",
-        "Galaxy S23",
-    ),
-    "redmi": ("REDMI NOTE 11", "REDMI NOTE 12", "REDMI NOTE 13 PRO", "REDMI 12C", "REDMI 13"),
-    "poco": ("POCO X5 PRO", "POCO M5s", "POCO F5", "POCO X6"),
-    "honor": ("HONOR X8a", "HONOR 90", "HONOR X9b", "HONOR X7b"),
-    "realme": ("realme C55", "realme 11 Pro", "realme 9i", "realme C67"),
-    "tecno": ("TECNO SPARK 20", "TECNO CAMON 20", "TECNO POVA 5"),
-}
 
 COVERS: tuple[RGB, ...] = (
     (122, 78, 140), (45, 84, 140), (38, 110, 88), (168, 52, 58), (54, 58, 70),
@@ -47,7 +22,7 @@ COVERS: tuple[RGB, ...] = (
 )  # fmt: skip
 
 SURFACES = ("silliq", "tolali", "donador", "qayta ishlangan", "to'lqinsimon")
-TABLES = ("och yog'och", "to'q yog'och", "mato", "oq stol", "kulrang stol", "qizg'ish yog'och")
+TABLES = ("sarg'ish stol", "och yog'och", "yong'oq yog'och", "mato", "oq stol", "kulrang stol")
 
 
 def seed_of(*parts: object) -> int:
@@ -72,22 +47,25 @@ class BookLook:
     """Betlarning buklama yonidagi ko'tarilishi (varaq pikseli)."""
     curl_at: float
     """Eng baland joy buklamadan qancha uzoqda (bet kengligi ulushi)."""
-    corner: float
-    """Tashqi burchakning qayrilishi (px)."""
+    wear: float
+    """Daftar qanchalik ishlatilgan (1 — o'rtacha): betlar to'lqini va burchaklar qayrilishi."""
+    thinness: float
+    """Qog'oz yupqaligi: orqa betdagi yozuv shunchalik bilinadi."""
     fan: float
     """Varaqlar qatlamining chetdan yoyilishi."""
-    phone: str
-    """Suratga olgan telefon turi (WATERMARKS kaliti yoki "off")."""
 
 
 @dataclass(frozen=True)
 class Shot:
-    """Bitta surat: kamera, yorug'lik, stol, suv belgisi."""
+    """Bitta surat: kamera, yorug'lik, stol."""
 
     seed: int
     light: str
     """day | evening"""
     table: str
+    table_seed: int
+    table_angle: float
+    """Stol naqshi daftarga nisbatan qanday burilgan, gradus."""
     tilt: float
     """Kameraning qiyaligi, gradus."""
     yaw: float
@@ -100,39 +78,35 @@ class Shot:
     exposure: float
     warmth: float
     noise: float
-    phone_shadow: bool
-    watermark: tuple[str, str] | None
-    """(telefon turi, modeli)"""
+    hand_shadow: bool
+    """Suratga olayotgan odamning yumshoq soyasi tushganmi."""
 
 
 def book_look(book_id: str) -> BookLook:
     rng = random.Random(seed_of("daftar", book_id))
     warm = rng.uniform(0.15, 1.0)
     level = rng.uniform(243, 252)
-    paper = (round(level), round(level - 2 - 5 * warm), round(level - 6 - 24 * warm))
+    paper = (round(level), round(level - 2 - 5 * warm), round(level - 6 - 16 * warm))
     grid = rng.choice(((146, 172, 176), (150, 174, 206), (164, 168, 200), (158, 178, 160), (170, 170, 176)))
     rule = rng.choice(((138, 160, 190), (146, 158, 200), (140, 172, 176), (160, 160, 172)))
     margin = rng.choice(((214, 85, 106), (222, 104, 96), (204, 74, 110), (210, 96, 140)))
     shade = rng.randint(-8, 6)
-    phone = rng.choice([*MODELS, "galaxy", "redmi", "off", "off", "off", "off"])
     return BookLook(
         seed=rng.getrandbits(32),
         tones=PaperTones(paper, rule, grid, margin, rng.uniform(0.95, 1.5)),
         surface=rng.choice(SURFACES),
         grain=rng.uniform(0.45, 1.0),
         cover=rng.choice(COVERS),
-        board=(232 + shade, 230 + shade, 222 + shade - round(6 * warm)),
+        board=(235 + shade, 231 + shade, 225 + shade - round(6 * warm)),
         curl=rng.uniform(20, 44),
         curl_at=rng.uniform(0.17, 0.32),
-        corner=rng.uniform(-3, 16),
+        wear=rng.uniform(0.55, 1.25),
+        thinness=rng.uniform(0.5, 1.2),
         fan=rng.uniform(0.6, 1.4),
-        phone=phone,
     )
 
 
-def shot_for(
-    book_id: str, side: int, content: str, day: int, light: str = "auto", watermark: str = "auto"
-) -> Shot:
+def shot_for(book_id: str, side: int, content: str, day: int, light: str = "auto") -> Shot:
     """Surat sharoiti. Bir kunda yozilgan betlar bir stolda va bir yorug'likda, burchagi esa har xil."""
     sitting = random.Random(seed_of("kun", book_id, day))
     auto_light = sitting.choice(("day", "day", "evening"))
@@ -140,21 +114,19 @@ def shot_for(
     lamp_x = sitting.choice((-0.15, 1.15))
     lamp_y = sitting.uniform(-0.3, 0.35)
     warmth, exposure = sitting.uniform(-0.5, 0.5), sitting.uniform(-0.04, 0.04)
-
+    table_seed = sitting.getrandbits(32)
+    table_angle = sitting.choice((0, 0, 90)) + sitting.uniform(-8, 8)
     chosen = light if light in ("day", "evening") else auto_light
-    phone = book_look(book_id).phone if watermark == "auto" else watermark
-    mark = None
-    if phone in MODELS:
-        models = MODELS[phone]
-        mark = (phone, models[seed_of("telefon", book_id, phone) % len(models)])
 
     rng = random.Random(seed_of("surat", book_id, side, content))
     return Shot(
         seed=rng.getrandbits(32),
         light=chosen,
         table=table,
-        tilt=rng.uniform(6, 21),
-        yaw=rng.uniform(-7, 7),
+        table_seed=table_seed,
+        table_angle=table_angle + rng.uniform(-2, 2),
+        tilt=rng.uniform(8, 20),
+        yaw=rng.uniform(-6, 6),
         roll=rng.choice((-1, 1)) * rng.uniform(0.6, 3.6),
         distance=rng.uniform(2.3, 3.3),
         neighbour=rng.uniform(0.16, 0.42),
@@ -162,6 +134,5 @@ def shot_for(
         exposure=exposure + rng.uniform(-0.03, 0.03),
         warmth=warmth + rng.uniform(-0.12, 0.12),
         noise=rng.uniform(0.7, 1.3),
-        phone_shadow=rng.random() < (0.4 if chosen == "evening" else 0.22),
-        watermark=mark,
+        hand_shadow=rng.random() < 0.3,
     )

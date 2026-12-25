@@ -285,12 +285,11 @@ def test_callbacks_are_always_answered(h: Harness):
 
 
 def test_photo_settings(h: Harness):
-    for key, value in (("light", "evening"), ("mark", "galaxy"), ("view", "scan"), ("drawing", "pen")):
+    for key, value in (("light", "evening"), ("view", "scan"), ("drawing", "pen")):
         h.press(ui.Set(key=key, value=value).pack())
     prefs = h.store.prefs(OWNER)
-    assert (prefs.light, prefs.watermark, prefs.view, prefs.drawing) == ("evening", "galaxy", "scan", "pen")
-    for menu in ("light", "mark"):
-        assert texts(h.press(ui.Set(key="menu", value=menu).pack()))
+    assert (prefs.light, prefs.view, prefs.drawing) == ("evening", "scan", "pen")
+    assert texts(h.press(ui.Set(key="menu", value="light").pack()))
 
 
 def test_help_fits_one_message(h: Harness):

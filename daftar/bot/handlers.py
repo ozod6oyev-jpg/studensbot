@@ -23,7 +23,7 @@ from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS, Paper
 from daftar.notebook import MAX_CHARS, Position, write
 from daftar.notebook.gallery import font_pages, gallery_png
-from daftar.photo import LIGHTS, WATERMARKS
+from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Store
 
 
@@ -374,9 +374,6 @@ async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: 
     elif key == "light" and value in LIGHTS:
         prefs.light = value
         note = f"💡 Yorug'lik: {LIGHTS[value]}"
-    elif key == "mark" and value in WATERMARKS:
-        prefs.watermark = value
-        note = f"📱 Suv belgisi: {WATERMARKS[value]}"
     elif key == "shuffle":
         prefs.seed = random.randint(1, 2**31 - 1)
         note = "🎲 Yangi yozuvlar boshqacha «qo'l harakati» bilan yoziladi"

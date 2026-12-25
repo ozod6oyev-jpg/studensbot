@@ -16,7 +16,7 @@ import skia
 
 from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebook
 from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
-from daftar.engine.style import PAGE_SIZES, Paper, format_for_paper
+from daftar.engine.style import PAGE_SIZES, Paper, PaperTones, format_for_paper
 from daftar.photo import Shot, Spread, book_look, photograph, shot_for
 from daftar.store import Notebook, Prefs, side_style
 
@@ -24,6 +24,8 @@ SCALE = 1.5
 """Toza varaq rasmining aniqligi (daftar beti 1506×1816 px)."""
 PHOTO_SCALE = 2.0
 """Suratdagi bet aniqligi: egilib qayta o'lchanadi, shuning uchun zaxira bilan chiziladi."""
+NEIGHBOUR_SCALE = 1.5
+"""Kadrga qisman tushadigan qo'shni bet."""
 PHOTO_SIDE = 1800
 """Suratning uzun tomoni (px)."""
 PDF_LIMIT = 45 * 1024 * 1024
@@ -66,10 +68,10 @@ def side_image(notebook: Notebook, idx: int, prefs: Prefs) -> Page:
 def shot_of(notebook: Notebook, idx: int, prefs: Prefs) -> Shot:
     side = notebook.sides[idx]
     day = int((side.created_at + 5 * 3600) // 86400)  # Toshkent vaqti bilan yozilgan kun
-    return shot_for(notebook.id, idx, side.text, day, prefs.light, prefs.watermark)
+    return shot_for(notebook.id, idx, side.text, day, prefs.light)
 
 
-def _spread_page(notebook: Notebook, idx: int, prefs: Prefs) -> skia.Image | None:
+def _spread_page(notebook: Notebook, idx: int, prefs: Prefs, scale: float = PHOTO_SCALE) -> skia.Image | None:
     """Ochiq daftardagi bitta bet: yozilmagani — bo'sh varaq, varaq bo'lmasa — None (muqova)."""
     if not 0 <= idx < notebook.capacity:
         return None
@@ -77,7 +79,18 @@ def _spread_page(notebook: Notebook, idx: int, prefs: Prefs) -> skia.Image | Non
     # Yozilmagan betning chiziqlari shu daftarning oxirgi yozilgan betidagidek.
     snapshot = side.style if side else notebook.sides[-1].style if notebook.sides else None
     style = style_for(notebook, idx, snapshot, prefs).with_(tones=book_look(notebook.id).tones)
-    return render_side_image(side.text if side else "", style, PHOTO_SCALE)
+    return render_side_image(side.text if side else "", style, scale)
+
+
+def _back_of(notebook: Notebook, idx: int, prefs: Prefs) -> skia.Image | None:
+    """Shu varaqning orqasidagi yozuv — oq fonda va kichik (faqat xira izi kerak)."""
+    other = idx ^ 1
+    if not 0 <= idx < notebook.capacity or other >= len(notebook.sides) or notebook.sides[other].empty:
+        return None
+    side = notebook.sides[other]
+    bare = PaperTones(strength=0.0)
+    style = style_for(notebook, other, side.style, prefs).with_(tones=bare, margin_line=False)
+    return render_side_image(side.text, style, 0.5)
 
 
 def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOTO_SIDE) -> skia.Image:
@@ -86,16 +99,19 @@ def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOT
     size = PAGE_SIZES[format_for_paper(notebook.paper)]
     if notebook.paper == Paper.PLAIN:
         spread = Spread(None, _spread_page(notebook, idx, prefs), "right", size, loose=True)
+        spread.back_right = _back_of(notebook, idx, prefs)
         return photograph(spread, look, shot, long_side)
     left = idx if idx % 2 else idx - 1
     turned = (left + 1) // 2
     spread = Spread(
-        left=_spread_page(notebook, left, prefs),
-        right=_spread_page(notebook, left + 1, prefs),
+        left=_spread_page(notebook, left, prefs, PHOTO_SCALE if idx % 2 else NEIGHBOUR_SCALE),
+        right=_spread_page(notebook, left + 1, prefs, NEIGHBOUR_SCALE if idx % 2 else PHOTO_SCALE),
         focus="left" if idx % 2 else "right",
         page_size=size,
         sheets_left=turned,
         sheets_right=notebook.sheets - turned,
+        back_left=_back_of(notebook, left, prefs),
+        back_right=_back_of(notebook, left + 1, prefs),
     )
     return photograph(spread, look, shot, long_side)
 

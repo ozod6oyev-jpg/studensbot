@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import skia
 
 from daftar.engine.style import Paper
 from daftar.notebook import book_pdf, side_files, side_jpeg, write
@@ -26,8 +27,8 @@ def book(store: Store, paper: Paper = Paper.GRID, sheets: int = 12, text: str = 
 
 
 def brightness(image) -> tuple[float, float]:  # type: ignore[no-untyped-def]
-    rgb = image.toarray()[:, :, :3].astype(float)  # BGRA
-    return float(rgb.mean()), float(rgb[:, :, 2].mean() / rgb[:, :, 0].mean())
+    rgb = image.toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)[:, :, :3].astype(float)
+    return float(rgb.mean()), float(rgb[:, :, 0].mean() / rgb[:, :, 2].mean())
 
 
 def test_same_page_gives_same_photo(store: Store):
@@ -39,7 +40,6 @@ def test_every_notebook_looks_different():
     looks = [book_look(f"daftar-{i}") for i in range(40)]
     assert len({(k.tones, k.surface, k.cover, k.curl) for k in looks}) == 40
     assert len({k.surface for k in looks}) >= 4 and len({k.cover for k in looks}) >= 5
-    assert any(k.phone == "off" for k in looks) and any(k.phone != "off" for k in looks)
 
 
 def test_shots_of_one_day_share_table_but_not_angle():
@@ -48,13 +48,10 @@ def test_shots_of_one_day_share_table_but_not_angle():
     assert (first.tilt, first.roll) != (second.tilt, second.roll)
 
 
-def test_watermark_choice():
-    assert shot_for("d", 0, "", 1, watermark="off").watermark is None
-    assert shot_for("d", 0, "", 1, watermark="galaxy").watermark[1].startswith("Galaxy")  # type: ignore[index]
-
-
-def test_evening_is_darker_and_warmer(store: Store):
+@pytest.mark.parametrize("book_id", ["a", "b", "c", "d"])
+def test_evening_is_darker_and_warmer(store: Store, book_id: str):
     notebook = book(store)
+    notebook.id = book_id  # ko'rinish ID ga bog'liq — tasodifiy bo'lmasin
     day = brightness(side_photo(notebook, 0, Prefs(light="day"), 500))
     evening = brightness(side_photo(notebook, 0, Prefs(light="evening"), 500))
     assert evening[0] < day[0] - 15 and evening[1] > day[1] + 0.1
