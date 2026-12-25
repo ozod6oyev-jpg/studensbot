@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from functools import cache
 
 from daftar.engine.fonts import (
     PRINT_FONT_ID,
@@ -22,13 +23,23 @@ from daftar.engine.fonts import (
     print_form,
 )
 from daftar.engine.ink import CONNECTED_CATEGORIES, Pen, WordFrame
-from daftar.engine.math import Box, Curve, Glyph, Rule, Typesetter, is_math, math_spans, parse
-from daftar.engine.math.nodes import Array, Row, Sym
+from daftar.engine.math import (
+    Box,
+    Curve,
+    Exact,
+    Glyph,
+    Rule,
+    Typesetter,
+    index_letters,
+    math_spans,
+    parse,
+)
+from daftar.engine.math.nodes import Array, Cls, Node, Row, Space, Sym, Text
 from daftar.engine.math.typeset import DIGIT_PITCH, MARK_PITCH, number_span
 from daftar.engine.paper import Geometry, geometry
 from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.style import NotebookStyle, Paper
-from daftar.engine.symbols import SYMBOLS
+from daftar.engine.symbols import SYMBOLS, Symbol, fitted
 
 ALIASES = {
     "ʻ": "'",  # oʻ, gʻ dagi tutuq belgisi
@@ -44,8 +55,41 @@ ALIASES = {
     "–": "-",
     "—": "-",
     " ": " ",
+    "△": "∆",
+    "⟂": "⊥",
+    "⩽": "≤",
+    "⩾": "≥",
+    "⟶": "→",
+    "⟹": "⇒",
+    "⟺": "⇔",
+    "⟵": "←",
+    "•": "·",
+    "∙": "·",
+    "⋅": "·",
+    "∶": ":",
+    "∣": "|",
+    "~": "∼",
+    "⁄": "/",
+    "∕": "/",
+    "ϕ": "φ",
+    "ϵ": "ε",
+    "∆": "Δ",
+    "µ": "μ",
 }
 """Shriftda bo'lmasa, ma'nosi bir xil belgi bilan almashtiriladi."""
+
+
+@cache
+def _matching_symbols(font: Font) -> dict[str, Symbol]:
+    """Qalam belgilari shu shrift harflarining yirikligi va qalinligida."""
+    if not all(font.has(ch) for ch in "xH+-"):
+        return SYMBOLS
+    bounds = {ch: font.path(font.shape(ch)[0].gid).computeTightBounds() for ch in "xH+-"}
+    axis = -(bounds["+"].top() + bounds["+"].bottom()) / 2
+    # Qalinligi o'lchanmagan shriftda qalam — chiziqchaning (`-`) qalinligi.
+    pen = font.nib or min(0.1, max(0.03, bounds["-"].height()))
+    x_height, cap_height = max(0.25, -bounds["x"].top()), min(0.8, -bounds["H"].top())
+    return {ch: fitted(symbol, x_height, cap_height, max(0.16, axis), pen) for ch, symbol in SYMBOLS.items()}
 
 
 SHRINK_BEFORE_BREAK = 0.78
@@ -132,6 +176,9 @@ class Builder:
         self.connected = bool(primary.entry and primary.entry.category in CONNECTED_CATEGORIES)
         # Ulangan yozuvda ham AB, ABC kabi nomlar bosma harfda yoziladi (boshqa shriftlar o'zi shunday).
         self.print_font = load_font(PRINT_FONT_ID) if self.connected else None
+        self.symbols = _matching_symbols(primary)
+        self.indexed: frozenset[str] = frozenset()
+        """Matnda x1, A1 ko'rinishida raqamlangan harflar — indeks bilan yoziladi."""
         self.shouting = False
         """Hozirgi satr butunlay bosh harflarda («MAVZU») — undagi so'zlar nom emas."""
         self.warnings: dict[str, None] = {}
@@ -156,6 +203,8 @@ class Builder:
             return self.print_font
         if self.primary.has(ch):
             return self.primary
+        if self.primary.nib and ch in self.symbols:
+            return None  # asosiy shrift qalamida chizilgani zaxira shriftdan yaxshi mos tushadi
         if self.secondary is not None and self.secondary.has(ch):
             return self.secondary
         if is_greek(ch):
@@ -200,7 +249,7 @@ class Builder:
         if resolved is None:
             return 0.0
         font, out = resolved
-        em = font.advance(out) if font is not None else SYMBOLS[out].advance
+        em = font.advance(out) if font is not None else self.symbols[out].advance
         return em * self.size * self.stretch * self.tracking
 
     # -- atomlar
@@ -221,7 +270,7 @@ class Builder:
         for run in self.runs(text):
             found = True
             if run.font is None:
-                symbol = SYMBOLS[run.text]
+                symbol = self.symbols[run.text]
                 half = max((stroke.width for stroke in symbol.strokes), default=0.075) / 2
                 ys = [py for stroke in symbol.strokes for _, py in stroke.points] or [0.0]
                 top = max(top, max(ys) + half)
@@ -246,8 +295,8 @@ class Builder:
         cursor = 0.0
         for run in self.runs(text):
             if run.font is None:
-                pen.symbol(run.text, x + cursor * size, baseline, size, frame)
-                cursor += SYMBOLS[run.text].advance * self.stretch
+                pen.symbol(self.symbols[run.text], x + cursor * size, baseline, size, frame, self.size)
+                cursor += self.symbols[run.text].advance * self.stretch
                 continue
             start = cursor
             for glyph in run.font.shape(run.text):
@@ -289,7 +338,7 @@ class Builder:
         Odatda bitta atom. Qatorga sig'masa — ozgina kichraytiriladi, juda uzuni esa
         `=`, `+` kabi belgilar oldidan keyingi qatorga bo'linadi.
         """
-        row = parse(src, self.warnings)
+        row = self.parsed(src)
         box = self.typesetter.formula(row)
         if len(row.items) == 1 and isinstance(row.items[0], Array) and row.items[0].kind == "table":
             return [self.block(box)] if box.prims else []
@@ -298,6 +347,54 @@ class Builder:
         else:
             boxes = [self.typesetter.formula(part) for part in self._break(row)]
         return [self.box_atom(self.fitted(b)) for b in boxes if b.prims]
+
+    def parsed(self, src: str) -> Row:
+        natural = self.style.natural and not isinstance(src, Exact)
+        return parse(src, self.warnings, natural, self.indexed)
+
+    def spans(self, text: str, every: bool = False) -> list[tuple[int, int, str]]:
+        """Matndagi formulalar; `every` — matematikaga o'xshagan har bo'lak (sistema va matritsa ichida)."""
+        if not self.style.math:
+            return []
+        return math_spans(text, self.style.natural, self.indexed, every, equations=self.cell == 0)
+
+    def mixed(self, text: str, every: bool = False) -> Row:
+        """So'z va formula aralash yozuv — jadval katagi yoki sistema qatori: `x >= 0 bo'lsa`."""
+        items: list[Node] = []
+        position = 0
+        text = text.strip()
+        for start, end, src in [*self.spans(text, every), (len(text), len(text), "")]:
+            if words := text[position:start].strip():
+                if items:
+                    items.append(Space(0.3))
+                items.append(Text(words))
+                if src:
+                    items.append(Space(0.3))
+            items += self.parsed(src).items if src else []
+            position = end
+        return Row(items)
+
+    def rows(
+        self, lines: list[str], *, head: str = "", tail: str = "", kind: str, left: str, right: str
+    ) -> list[Atom]:
+        """Bir necha qatorda yozilgan sistema yoki matritsa: `head` va `tail` — uning yonidagi yozuv."""
+        if kind == "cases":
+            cells = [self._condition(line) if head else [self.mixed(line, True)] for line in lines]
+        else:
+            cells = [[self.mixed(cell, True) for cell in line.split()] for line in lines]
+        columns = max(len(row) for row in cells)
+        grid = [row + [Row()] * (columns - len(row)) for row in cells]
+        block = Array(grid, ["l" if kind == "cases" else "c"] * columns, kind=kind, left=left, right=right)
+        items = [*self.mixed(head, True).items, block, *self.mixed(tail, True).items]
+        box = self.fitted(self.typesetter.formula(Row(items)))
+        return [self.box_atom(box)] if box.prims else []
+
+    def _condition(self, line: str) -> list[Row]:
+        """`x^2, x >= 0` — bo'lakli funksiyaning ifodasi va sharti alohida ustunda."""
+        value, comma, condition = line.partition(", ")
+        if not comma:
+            return [self.mixed(line, True)]
+        return [Row([*self.mixed(value, True).items, Sym(",", Cls.PUNCT)]), self.mixed(condition, True)]
 
     def _break(self, row: Row) -> list[Row]:
         pieces: list[list] = [[]]
@@ -330,12 +427,15 @@ class Builder:
     def table(self, rows: list[list[str]]) -> Atom | None:
         """`| a | b |` qatorlaridan chiziqli jadval; katakda oddiy matn ham, formula ham bo'ladi."""
         columns = max(len(row) for row in rows)
-        body = " ".join(
-            "\\hline " + " & ".join(_cell_source(c) for c in row + [""] * (columns - len(row))) + r" \\"
-            for row in rows
+        cells = [[self.mixed(cell) for cell in row + [""] * (columns - len(row))] for row in rows]
+        node = Array(
+            cells,
+            ["c"] * columns,
+            kind="table",
+            vlines=set(range(columns + 1)),
+            hlines=set(range(len(rows) + 1)),
         )
-        src = r"\begin{tabular}{" + "|c" * columns + "|}" + body + r" \hline \end{tabular}"
-        box = self.typesetter.formula(parse(src, self.warnings))
+        box = self.typesetter.formula(Row([node]))
         return self.block(box) if box.prims else None
 
     def shape(self, line: str) -> Atom | None:
@@ -401,7 +501,7 @@ class Builder:
         cursor = 0.0
         for run in self.runs(word):
             if run.font is None:
-                advance = SYMBOLS[run.text].advance * size * factor
+                advance = self.symbols[run.text].advance * size * factor
                 pieces.append((None, run.text, cursor, advance))
                 cursor += advance
                 continue
@@ -421,7 +521,7 @@ class Builder:
             frame = pen.begin_word(x, width, baseline, size, connected)
             for font, glyph, offset, advance in pieces:
                 if font is None:
-                    pen.symbol(str(glyph), x + offset, baseline, size, frame)
+                    pen.symbol(self.symbols[str(glyph)], x + offset, baseline, size, frame)
                 else:
                     pen.glyph(font, int(glyph), x + offset, baseline, size, frame, connected, advance)
 
@@ -458,7 +558,7 @@ class Builder:
                     continue
                 font, out = resolved
                 if font is None:
-                    pen.symbol(out, x + offset, baseline, size, None)
+                    pen.symbol(self.symbols[out], x + offset, baseline, size, None)
                     continue
                 for glyph in font.shape(out):
                     advance = glyph.advance * size * self.stretch
@@ -506,8 +606,8 @@ def is_cell_token(word: str) -> bool:
     """Raqamlar, amallar va qisqa ifodalar (`5x`, `2a`) — har belgi alohida katakka."""
     if not _CELL_CHARS.match(word):
         return False
-    if re.search(r"[a-zA-Z]{2,}", word):
-        return False  # ichida so'z bor: «5-misol», «Javob:»
+    if re.search(r"[a-zA-Z]{2,}", word) or re.fullmatch(r"\w{1,3}\)[.,]?", word):
+        return False  # ichida so'z bor: «5-misol», «Javob:»; ro'yxat raqami: «a)», «1)»
     if re.search(r"[0-9+\-−=×·:÷<>%≤≥≠()]", word):
         return True
     return len(word.replace(".", "").replace(",", "")) <= 1
@@ -581,7 +681,7 @@ def build_atoms(paragraph: str, builder: Builder, offset: int = 0) -> list[Atom]
         space.start = offset + at
         atoms.append(space)
 
-    spans = {start: (end, src) for start, end, src in math_spans(paragraph)} if builder.style.math else {}
+    spans = {start: (end, src) for start, end, src in builder.spans(paragraph)}
     i = 0
     while i < len(paragraph):
         if i in spans:
@@ -692,16 +792,80 @@ class Spacer:
         self._last_descent = descent
 
 
+_SYSTEM_ROW = re.compile(r"^(?P<head>[^{}]*?)[{⎧⎨⎩⎪]\s*(?P<row>[^{}]+)$")
+_MATRIX_ROW = re.compile(
+    r"^\s*(?P<head>[^()\[\]|]*?=)?\s*(?P<left>[(\[|])(?P<row>[^()\[\]|;]+)(?P<right>[)\]|])\s*(?P<tail>[^()\[\]|]*)$"
+)
+
+
+@dataclass
+class Block:
+    """Bir necha qatorda yozilgan bitta ifoda: sistema yoki matritsa."""
+
+    lines: list[str]
+    count: int
+    """Matndagi nechta qatorni egallagan."""
+    kind: str
+    left: str
+    right: str
+    head: str = ""
+    tail: str = ""
+
+
+def _system(lines: list[str]) -> Block | None:
+    """Yopilmagan `{` bilan boshlangan qatorlar: `{ x + y = 5` / `{ x - y = 1` yoki `f(x) = { x^2, x > 0; -x, x <= 0`."""
+    first = _SYSTEM_ROW.match(lines[0])
+    if first is None or "\\" in first["head"] or "$" in lines[0] or not _short_head(first["head"]):
+        return None
+    rows = [part for part in first["row"].split(";") if part.strip()]
+    count = 1
+    while count < len(lines):
+        match = _SYSTEM_ROW.match(lines[count])
+        if match is None or match["head"].strip():
+            break
+        rows += [part for part in match["row"].split(";") if part.strip()]
+        count += 1
+    if len(rows) < 2 or not any(ch in row for row in rows for ch in "=<>≤≥≠,"):
+        return None
+    return Block(rows, count, "cases", "{", ".", first["head"].strip())
+
+
+def _short_head(head: str) -> bool:
+    """Sistema oldida faqat `f(x) =`, `1)` kabi qisqa yozuv bo'ladi, gap emas."""
+    return not head.strip() or head.strip().endswith("=") or len(head.strip()) <= 4
+
+
+def _matrix(lines: list[str]) -> Block | None:
+    """Ustma-ust yozilgan matritsa: `A = (1 2 3)` / `(4 5 6)`; `|1 2|` / `|3 4|` — determinant."""
+    matches = []
+    for line in lines:
+        match = _MATRIX_ROW.match(line)
+        if match is None or (matches and (match["head"] or match["left"] != matches[0]["left"])):
+            break
+        matches.append(match)
+    rows = [match["row"].split() for match in matches]
+    width = len(rows[0]) if rows else 0
+    if width < 2:
+        return None
+    count = next((i for i, row in enumerate(rows) if len(row) != width), len(rows))
+    cells = [cell for row in rows[:count] for cell in row]
+    if count < 2 or any(len(cell) > 12 or re.search(r"[^\W\d_]{4}", cell) or cell in "+-=" for cell in cells):
+        return None
+    tail = " ".join(match["tail"] for match in matches[:count] if match["tail"].strip())
+    return Block(
+        [" ".join(row) for row in rows[:count]],
+        count,
+        "matrix",
+        matches[0]["left"],
+        matches[0]["right"],
+        matches[0]["head"] or "",
+        tail,
+    )
+
+
 _LONG_CAPS = re.compile(r"[^\W\d_]{5,}")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _TABLE_RULE = re.compile(r"^[\s|:\-]+$")
-
-
-def _cell_source(cell: str) -> str:
-    cell = cell.strip()
-    if not cell or is_math(cell):
-        return cell.strip("$")
-    return r"\text{" + re.sub(r"[{}\\&$%#]", "", cell) + "}"
 
 
 def _pencil_atom(atom: Atom) -> Atom:
@@ -743,7 +907,11 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
     all_lines = spacer.lines
 
     source = normalize(text)
+    if style.math and style.natural:
+        builder.indexed = index_letters(source)
     offset = 0
+    skip = 0
+    paragraphs = source.split("\n")
     table: list[tuple[int, list[str]]] = []
 
     def flush_table() -> None:
@@ -757,8 +925,27 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
                 spacer.add(Line([(0.0, atom)]))
         table.clear()
 
-    for paragraph in source.split("\n"):
+    for number, paragraph in enumerate(paragraphs):
         start, offset = offset, offset + len(paragraph) + 1
+        if skip:
+            skip -= 1
+            continue
+        block = (_system(paragraphs[number:]) or _matrix(paragraphs[number:])) if style.math else None
+        if block is not None:
+            flush_table()
+            atoms = builder.rows(
+                block.lines,
+                head=block.head,
+                tail=block.tail,
+                kind=block.kind,
+                left=block.left,
+                right=block.right,
+            )
+            for atom in atoms:
+                atom.start = start
+                spacer.add(Line([(0.0, atom)]))
+            skip = block.count - 1
+            continue
         builder.shouting = not any(ch.islower() for ch in paragraph) and bool(_LONG_CAPS.search(paragraph))
         if style.math and _TABLE_ROW.match(paragraph):
             if not _TABLE_RULE.match(paragraph):

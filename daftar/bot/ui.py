@@ -55,6 +55,11 @@ class NewBook(CallbackData, prefix="new"):
     sheets: int = 0
 
 
+class Guide(CallbackData, prefix="guide"):
+    topic: str
+    """math"""
+
+
 class Pos(CallbackData, prefix="pos"):
     skip: int = 0
     new_side: bool = False
@@ -119,31 +124,42 @@ def help_text() -> str:
             "Sarlavha o'rtada: qator boshiga # qo'ying (# 1-laboratoriya ishi).",
             "Xat boshi uchun qator boshiga Tab (yoki 4 ta bo'shliq o'rniga Tab) qo'ying.",
             "",
-            "Matematika va fizika (LaTeX):",
-            "• daraja/indeks: x^2, a_{n+1} • kasr: \\frac{a}{b} • ildiz: \\sqrt[3]{x}",
-            "• limit: \\lim_{x \\to 0} • integral: \\int_0^1 x\\,dx • yig'indi: \\sum_{i=1}^{n}",
-            "• matritsa: \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} (vmatrix — determinant)",
-            "• sistema: \\begin{cases} x+y=5 \\\\ x-y=1 \\end{cases} • birikma: \\binom{n}{k}",
-            "• vektor: \\vec{F} • kesma: \\overline{AB} • funksiyalar: \\sin \\cos \\tg \\log_2 \\ln",
-            "• birlik: \\SI{9,8}{m/s^2} • yunon harflari: \\alpha \\beta \\pi \\Delta",
-            "• formulani aniq belgilash uchun: $...$",
+            "Matematika — oddiy yozasiz, daftarda qoidasi bilan chiqadi:",
+            "• kasr: 1/2, (x+1)/(x-2), aralash son: 2 1/2",
+            "• daraja va indeks: x^2, x^(n+1), a_n, x1 • ildiz: √16, √(x+1), ³√27",
+            "• belgilar: >= <= != +- -> * || _|_ oo • modul: |x - 3|",
+            "• limit: lim x->0 (sin x)/x • integral: ∫_0^1 x^2 dx • yig'indi: sum_(n=1)^oo 1/n^2",
+            "• hosila: f'(x), dy/dx • vektor: vec(a), vec(AB) • burchak: ∠ABC = 90°",
+            "• matritsa: (1 2; 3 4), determinant: |1 2; 3 4|",
+            "• sistema: { x + y = 5; x - y = 1 (yoki har qatori { bilan)",
+            "• LaTeX ham ishlaydi: \\frac{a}{b}, \\sqrt[3]{x}, \\vec{F}; aniq formula uchun $...$",
+            "Hammasi rasmda — pastdagi tugmada.",
             "",
             "Jadval — har qatori alohida qatorda:",
             "| № | Yo'l, m | Vaqt, s |",
-            "| 1 | 0,2 | 0,61 |",
+            "| 1 | 0,2 | 1/2 |",
             "",
-            "Shakllar — alohida qatorda, kvadrat qavsda:",
+            "Chizmalar — alohida qatorda, kvadrat qavsda:",
+            "• [grafik y=x^2 y=x+2 x=-3..3 soha=-1..2] • [grafik nuqtalar (0,0) (1,1) (2,4) o'qlar=t,S]",
+            "• [vektor a=(3;1) b=(1;2) yig'indi] • [koordinata A(1;1) B(5;1) C(2;4) ABC] • [fazo A(2;3;4)]",
+            "• [o'q (-2;5] x>7] • [o'q -2 (3) + - +] • [birlik aylana 60] • [to'plam A∩B]",
             "• [uchburchak ABC AB=3 BC=5 AC=4] • [uchburchak ABC A=50 C=60 h=h]",
             "• [kvadrat a=5] • [to'rtburchak a=8 b=5] • [romb a=5 d=1] • [trapetsiya h=4]",
             "• [aylana O r=5] • [burchak ABC B=40] • [kesma AB AB=7] • [ko'pburchak n=6]",
+            "• [nur AB] • [parallel a b c burchak=60] • [perpendikulyar a b]",
             "• [kub a=5] • [parallelepiped a=7 b=2 c=4] • [piramida h=6] • [konus r=3 h=5]",
-            "• [silindr r=3 h=8] • [shar r=4] • [grafik y=x^2-2 x=-3..3]",
-            "• [grafik nuqtalar (0,0) (1,1) (2,4) o'qlar=t,S]",
+            "• [silindr r=3 h=8] • [shar r=4]",
             "Qalamda yozish: \\qalam{matn}. Shakl va jadval ham qalamda (sozlamada o'zgaradi).",
             "",
             "Katak daftarda raqamlar kataklarga, kasr chizig'i katak chizig'iga tushadi.",
         ]
     )
+
+
+def help_keyboard() -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📐 Matematika yozish (rasmda)", callback_data=Guide(topic="math"))
+    return kb.as_markup()
 
 
 def settings_text(prefs: Prefs) -> str:

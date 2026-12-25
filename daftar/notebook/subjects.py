@@ -47,6 +47,16 @@ def is_english(title: str | None) -> bool:
     return bool(title) and bool(_ENGLISH.search(title))
 
 
+def writes_math(title: str | None) -> bool:
+    """`1/2`, `x1`, `a^2` kabi yozuvlar shu daftarda formula bo'ladimi (til va ijtimoiy fanlarda — yo'q)."""
+    name = (title or "").strip().casefold()
+    if name.startswith(SUBJECTS["grafika"].title.casefold()) or is_exact_science(title):
+        return True
+    return (
+        re.fullmatch(r"(?:\d+\s*-?\s*)?daftar(?:im)?(?:\s*\d+)?|", name) is not None
+    )  # fani aytilmagan daftar
+
+
 def paper_for(title: str | None, chosen: Paper) -> Paper:
     """Shu nomdagi daftarning qog'ozi: ro'yxatdagi fanlarniki aniq, boshqa aniq fanlar esa — katak."""
     name = (title or "").strip().casefold()

@@ -30,6 +30,7 @@ from daftar.engine.math.nodes import (
     Scripts,
     Space,
     Sqrt,
+    Stack,
     Sym,
     Text,
 )
@@ -182,6 +183,15 @@ def _space(left: Cls, right: Cls, script: bool) -> float:
     return _MU[abs(code)] * HAND_SPACING
 
 
+def _is_value_bar(node: Node) -> bool:
+    return (
+        isinstance(node, Scripts)
+        and node.sub is not None
+        and isinstance(node.base, Sym)
+        and node.base.ch == "|"
+    )
+
+
 def _classes(nodes: list[Node]) -> list[Cls]:
     """Bin → ord: boshida yoki amal/munosabat/qavsdan keyin turgan minus — unar."""
     classes = [node.cls for node in nodes]
@@ -304,6 +314,8 @@ class Typesetter:
                 return self.array(node, ctx)
             case Accent():
                 return self.accent(node, ctx)
+            case Stack():
+                return self.stack(node, ctx)
         return Box()
 
     def symbol(self, ch: str, ctx: Context) -> Box:
@@ -340,6 +352,9 @@ class Typesetter:
             return Box()
         classes = _classes(nodes)
         boxes = [self.node(node, ctx) for node in nodes]
+        for i in range(1, len(nodes)):
+            if _is_value_bar(nodes[i]) and boxes[i - 1].height + boxes[i - 1].depth > ctx.size:
+                boxes[i] = self.value_bar(nodes[i], ctx, boxes[i - 1])  # type: ignore[arg-type]
         if ctx.grid:
             return self._grid_row(nodes, boxes, classes)
 
@@ -352,6 +367,8 @@ class Typesetter:
                 continue
             if prev is not None:
                 x += _space(prev, cls, ctx.script) * ctx.size
+                if prev == Cls.PUNCT and not ctx.script:
+                    x += 0.12 * ctx.size  # `x = 2, y = 3` — verguldan keyin so'z oralig'idek joy
             out.add(box, x)
             out.height = max(out.height, box.height)
             out.depth = max(out.depth, box.depth)
@@ -362,90 +379,112 @@ class Typesetter:
         return out
 
     def _grid_row(self, nodes: list[Node], boxes: list[Box], classes: list[Cls]) -> Box:
-        """Katak daftar: har bo'lak katak chegarasidan, bitta belgi — katak o'rtasida.
-
-        Vergul/nuqta raqamdan keyin oldingi katak chetiga yoziladi; gapdagi verguldan keyin
-        bitta bo'sh katak qoladi; daraja belgisi (°) va shtrix (') oldingi katakning tepasida.
+        """Katak daftar: har had (`2ab`, `f(x)`, `125`) yaxlit yoziladi va o'z kataklari o'rtasida turadi,
+        amal belgisi — alohida katakda. Vergul oldingi yozuvga tegib turadi, undan keyin bitta katak bo'sh.
         """
         cell = self.cell
         out = Box()
         x = 0.0
-        previous: Node | None = None
-        skip = 0
-        for index, (node, box, cls) in enumerate(zip(nodes, boxes, classes, strict=True)):
-            if index < skip:
-                continue
-            if is_digit(node) or is_capital(node):
-                skip = self._group_end(nodes, classes, index)
-                number = self._group(nodes[index:skip], boxes[index:skip])
-                out.add(number, x)
-                out.height = max(out.height, number.height)
-                out.depth = max(out.depth, number.depth)
-                x += number.width
-                previous = nodes[skip - 1]
-                continue
+        ink = 0.0  # oxirgi yozilgan narsaning o'ng cheti (vergul shu yerga qo'yiladi)
+        index = 0
+        while index < len(nodes):
+            node, box, cls = nodes[index], boxes[index], classes[index]
             if isinstance(node, Space):
                 if node.em >= 0.9:
                     x += cell * round(node.em)
+                index += 1
                 continue
-            after_single = isinstance(previous, Sym)
-            previous = node
-            if isinstance(node, Sym) and x > 0:
-                if node.ch in "°'" and after_single:
-                    out.add(box, x - box.width * 0.45)
-                    continue
-                if node.ch in ".,;" and after_single:
-                    out.add(box, x - box.width * 0.55)
-                    if cls == Cls.PUNCT:
-                        x += cell  # gapdagi verguldan keyin bitta bo'sh katak
-                    continue
-            cells = max(1, math.ceil(box.width / cell - 0.12))
-            width = cells * cell
-            out.add(box, x + (width - box.width) / 2)
+            if isinstance(node, Sym) and node.ch in ".,;" and x > 0:
+                at = max(ink + 0.02 * self.S, x - box.width * 0.75)
+                at = min(at, x - 0.2 * box.width) if ink < x - box.width else ink + 0.02 * self.S
+                out.add(box, at)
+                clear = 0.5 * cell if cls == Cls.PUNCT and index + 1 < len(nodes) else 0.0
+                x = max(x, math.ceil((at + box.width * 0.6 + clear) / cell - 0.05) * cell)
+                index += 1
+                continue
+            if _is_value_bar(node) and x > 0:
+                at = ink + 0.03 * self.S
+                out.add(box, at)
+                out.height, out.depth = max(out.height, box.height), max(out.depth, box.depth)
+                ink = at + box.width
+                x = max(x, math.ceil(ink / cell - 0.05) * cell)
+                index += 1
+                continue
+            end = self._term_end(nodes, boxes, classes, index)
+            if end > index:
+                term, right = self._term(nodes[index:end], boxes[index:end], classes[index:end])
+                out.add(term, x)
+                ink = x + right
+                x += term.width
+                index = end
+                box = term
+            else:
+                cells = max(1, math.ceil(box.width / cell - 0.12))
+                shift = (cells * cell - box.width) / 2
+                out.add(box, x + shift)
+                ink = x + shift + box.width
+                x += cells * cell
+                index += 1
             out.height = max(out.height, box.height)
             out.depth = max(out.depth, box.depth)
-            x += width
         out.width = x
         return out
 
     @staticmethod
-    def _group_end(nodes: list[Node], classes: list[Cls], start: int) -> int:
-        """Birga yoziladigan bo'lak qayerda tugaydi: son (12,5; 10²) yoki nom (AB, BC²)."""
-        same = is_digit if is_digit(nodes[start]) else is_capital
-        i = start + 1
+    def _term_end(nodes: list[Node], boxes: list[Box], classes: list[Cls], start: int) -> int:
+        """Birga yoziladigan had qayerda tugaydi: `2ab`, `f(x)`, `(a`, `12,5`, `−b`, `sin(2x)`."""
+        i = start
         while i < len(nodes):
-            node = nodes[i]
-            mark = (
-                isinstance(node, Sym) and node.ch in ".," and classes[i] == Cls.ORD and is_digit(nodes[i - 1])
-            )
-            if isinstance(node, Scripts) and same(node.base):
-                return i + 1
-            if not same(node) and not mark:
+            node, cls = nodes[i], classes[i]
+            core = node.base if isinstance(node, Scripts) else node
+            if isinstance(core, Sym):
+                if cls not in (Cls.ORD, Cls.OPEN, Cls.CLOSE):
+                    break
+                if core.ch in "…⋯∴∵" or (core.ch in ".," and i == start):
+                    break
+            elif isinstance(core, Accent):
+                if core.kind in ("boxed", "fbox", "overbrace", "underbrace") or boxes[i].tall:
+                    break
+            elif not (
+                isinstance(core, Text)
+                and (cls == Cls.OP or isinstance(node, Scripts))
+                and len(core.text) <= 6
+            ):
                 break
             i += 1
         return i
 
-    def _group(self, nodes: list[Node], boxes: list[Box]) -> Box:
-        """Katak daftardagi bitta son yoki nom: belgilari yonma-yon, o'zi kataklar o'rtasida."""
+    def _term(self, nodes: list[Node], boxes: list[Box], classes: list[Cls]) -> tuple[Box, float]:
+        """Bitta had va uning siyohi tugagan joy: raqamlar bir-biriga yaqin, harflar yonma-yon."""
         cell = self.cell
         out = Box()
         x = 0.0
-        for node, box in zip(nodes, boxes, strict=True):
+        prev: Cls | None = None
+        digits = True
+        for node, box, cls in zip(nodes, boxes, classes, strict=True):
             base = self.node(node.base, Context(self.S)).width if isinstance(node, Scripts) else box.width
-            if is_capital(nodes[0]):
-                pitch = base
-            elif isinstance(node, Sym) and not is_digit(node):
+            core = node.base if isinstance(node, Scripts) else node
+            if is_digit(core):
+                pitch = max(DIGIT_PITCH * cell, base)
+            elif isinstance(core, Sym) and core.ch in ".,":
                 pitch = MARK_PITCH * cell
             else:
-                pitch = max(DIGIT_PITCH * cell, base)
+                pitch = base
+                digits = False
+            if prev is not None:
+                x += _space(prev, cls, False) * self.S
+            if isinstance(core, Sym) and core.ch == "°" and x > 0:
+                x -= 0.08 * self.S
             out.add(box, x + (pitch - base) / 2)
             out.height = max(out.height, box.height)
             out.depth = max(out.depth, box.depth)
             x += max(pitch, (pitch - base) / 2 + box.width)
-        out.width = (max(1, math.ceil(x / cell - 0.12)) if len(nodes) == 1 else number_span(x, cell)) * cell
+            prev = cls
+        span = number_span(x, cell) if digits and len(nodes) > 1 else max(1, math.ceil(x / cell - 0.12))
+        out.width = span * cell
         shift = (out.width - x) / 2
         out.prims = [_moved(p, shift, 0.0) for p in out.prims]
-        return out
+        return out, shift + x
 
     # -- daraja va indeks
 
@@ -454,8 +493,11 @@ class Typesetter:
 
     def scripts(self, node: Scripts, ctx: Context) -> Box:
         base_ctx = Context(ctx.size, ctx.script, ctx.cramped)
+        if _is_value_bar(node):
+            return self.value_bar(node, ctx)
         base = self.node(node.base, base_ctx)
-        if isinstance(node.base, BigOp) and node.base.limits:
+        under = isinstance(node.base, Accent) and node.base.kind in ("underbrace", "overbrace")
+        if under or (isinstance(node.base, BigOp) and node.base.limits):
             return self.limits(base, node, ctx)
 
         sup = self.row(node.sup, self._script_ctx(ctx, ctx.cramped)) if node.sup else None
@@ -508,6 +550,25 @@ class Typesetter:
             out.depth = max(out.depth, v + sub.depth)
             width = max(width, x_sub + sub.width)
         out.width = width + 0.03 * size
+        return out
+
+    def value_bar(self, node: Scripts, ctx: Context, before: Box | None = None) -> Box:
+        """F(x)|₀¹ — qiymat qo'yish chizig'i: oldidagi ifoda balandligida, chegaralari uchlarida."""
+        size = ctx.size
+        out = Box(height=0.95 * size, depth=0.35 * size)
+        if before is not None:
+            out.height = max(out.height, before.height + 0.08 * size)
+            out.depth = max(out.depth, before.depth + 0.08 * size)
+        out.prims.append(Rule(0.09 * size, -out.height, 0.08 * size, out.depth, self.rule))
+        right = 0.16 * size
+        for row, top in ((node.sup, True), (node.sub, False)):
+            if row is None:
+                continue
+            box = self.row(row, self._script_ctx(ctx, not top))
+            out.add(box, 0.2 * size, box.height * 0.8 - out.height if top else out.depth)
+            right = max(right, 0.2 * size + box.width)
+        out.depth += 0.05 * size
+        out.width = right + 0.03 * size
         return out
 
     def limits(self, op: Box, node: Scripts, ctx: Context) -> Box:
@@ -564,8 +625,8 @@ class Typesetter:
             cell = self.cell
             width = max(num.width, den.width, cell)
             width = math.ceil(width / cell - 0.05) * cell
-            num_y = -axis - 0.14 * cell
-            den_y = -axis + 0.86 * cell
+            num_y = -axis - max(0.14 * cell, num.depth + 0.18 * cell)
+            den_y = -axis + max(0.86 * cell, den.height + 0.12 * cell)
             pad = 0.0
         else:
             gap = 0.16 * size
@@ -712,6 +773,7 @@ class Typesetter:
         n_rows, n_cols = len(cells), len(cells[0])
         col_w = [max(cells[r][c].width for r in range(n_rows)) for c in range(n_cols)]
         gap = {"matrix": 0.8, "aligned": 0.1}.get(node.kind, 0.6) * size
+        grid = grid and node.kind != "stack"
         if grid:
             col_w = [math.ceil(w / self.cell - 0.1) * self.cell for w in col_w]
             gap = self.cell
@@ -721,10 +783,16 @@ class Typesetter:
         # Qatorlar o'q atrofida markazlanadi. Katak daftarda qatorlar oralig'i 2 katak va
         # asosiy chiziqlar katak chizig'ida (markazdan ±1 katak).
         if grid:
-            pitch = 2 * self.cell
+            tallest = max((depths[i] + heights[i + 1] for i in range(n_rows - 1)), default=0.0)
+            pitch = max(2, math.ceil((tallest + 0.12 * size) / self.cell)) * self.cell
             first = -(n_rows - 1) * pitch / 2
         else:
-            pitch = max([1.25 * size, *(depths[i] + heights[i + 1] + 0.3 * size for i in range(n_rows - 1))])
+            loose = 0.8 if node.kind == "stack" else 1.25
+            pitch = max([loose * size, *(depths[i] + heights[i + 1] + 0.3 * size for i in range(n_rows - 1))])
+            if node.kind == "stack":
+                pitch = max(
+                    [0.75 * size, *(depths[i] + heights[i + 1] + 0.1 * size for i in range(n_rows - 1))]
+                )
             first = -(n_rows - 1) * pitch / 2 - self.axis(size) + self.x_height_em * size * 0.5
         baselines = [first + r * pitch for r in range(n_rows)]
 
@@ -740,6 +808,10 @@ class Typesetter:
         out.width = x
         out.height = -(baselines[0] - max(heights[0], 0.7 * size))
         out.depth = baselines[-1] + max(depths[-1], 0.25 * size)
+        for column in node.vlines:
+            if 0 < column < n_cols:
+                bar = sum(col_w[:column]) + gap * (column - 0.5)
+                out.prims.append(Rule(bar, -out.height, bar, out.depth, self.rule))
         if node.left != "." or node.right != ".":
             return self._fence(out, node.left, node.right, size)
         return out
@@ -814,7 +886,8 @@ class Typesetter:
 
     def accent(self, node: Accent, ctx: Context) -> Box:
         size = ctx.size
-        body = self.row(node.body, Context(size, ctx.script, True, ctx.grid))
+        # Ustki belgi harflarning o'z kengligida: katakka bo'linmaydi.
+        body = self.row(node.body, Context(size, ctx.script, True))
         out = Box(width=body.width, height=body.height, depth=body.depth, tall=body.tall)
         out.add(body)
         top = max(body.height, self.x_height_em * size) + 0.12 * size
@@ -829,16 +902,60 @@ class Typesetter:
             y = body.depth + 0.1 * size
             out.prims.append(Rule(x0, y, x0 + w, y, line))
             out.depth = y + line
-        elif kind in ("vec", "overrightarrow"):
+        elif kind in ("vec", "overrightarrow", "overleftarrow"):
             head = 0.13 * size
+            tip, back = (x0, head) if kind == "overleftarrow" else (x0 + w, -head)
             out.prims.append(Rule(x0, -top, x0 + w, -top, line))
-            out.prims.append(
-                Curve(
-                    ((x0 + w - head, -top - head * 0.7), (x0 + w, -top), (x0 + w - head, -top + head * 0.7)),
-                    line,
-                )
-            )
+            wings = ((tip + back, -top - head * 0.7), (tip, -top), (tip + back, -top + head * 0.7))
+            out.prims.append(Curve(wings, line))
             out.height = top + head
+        elif kind in ("arc", "overparen", "wideparen"):
+            h = 0.17 * size
+            pts = tuple(
+                (x0 + w * t, -top + 0.03 * size - h * math.sin(math.pi * t))
+                for t in (0, 0.2, 0.4, 0.6, 0.8, 1)
+            )
+            out.prims.append(Curve(pts, line, smooth=True))
+            out.height = top + h
+        elif kind in ("overbrace", "underbrace"):
+            h = 0.2 * size
+            y, turn = (-top, -1) if kind == "overbrace" else (body.depth + 0.12 * size, 1)
+            m = body.width / 2
+            b = min(0.12 * size, m / 3)
+            shape = (
+                (0, 0),
+                (b, 0.5),
+                (m - b, 0.5),
+                (m, 1.0),
+                (m + b, 0.5),
+                (body.width - b, 0.5),
+                (body.width, 0),
+            )
+            # Ikki yarmi alohida chiziladi: o'rtadagi uchi o'tkir qoladi.
+            for half in (shape[:4], shape[3:]):
+                out.prims.append(Curve(tuple((px, y + turn * h * py) for px, py in half), line, smooth=True))
+            if kind == "overbrace":
+                out.height = top + h
+            else:
+                out.depth = y + h
+            out.tall = True
+        elif kind in ("boxed", "fbox"):
+            pad = 0.22 * size
+            up, low = body.height + pad, body.depth + pad
+            out = Box(width=body.width + 2 * pad, height=up, depth=low, tall=body.tall)
+            out.add(body, pad)
+            corners = [(0.0, -up), (out.width, -up), (out.width, low), (0.0, low)]
+            for a, b2 in zip(corners, corners[1:] + corners[:1], strict=True):
+                out.prims.append(Rule(*a, *b2, line))
+        elif kind in ("cancel", "bcancel"):
+            ends = (body.depth, -body.height) if kind == "cancel" else (-body.height, body.depth)
+            out.prims.append(Rule(-0.04 * size, ends[0], body.width + 0.04 * size, ends[1], line))
+        elif kind == "check":
+            h = 0.14 * size
+            out.prims.append(
+                Curve(((x0 + w * 0.2, -top - h), (x0 + w / 2, -top), (x0 + w * 0.8, -top - h)), line)
+            )
+            out.height = top + h
         elif kind in ("hat", "widehat"):
             h = 0.16 * size
             out.prims.append(
@@ -860,4 +977,36 @@ class Typesetter:
             for xd in xs:
                 out.prims.append(Curve(((xd - r * 0.3, -top), (xd + r * 0.3, -top)), r * 2.4))
             out.height = top + r
+        return out
+
+    def stack(self, node: Stack, ctx: Context) -> Box:
+        """Belgi ustida va ostida kichik yozuv; `arrow` — yozuv kengligiga cho'zilgan strelka."""
+        size = ctx.size
+        over = self.row(node.over, self._script_ctx(ctx, False)) if node.over else None
+        under = self.row(node.under, self._script_ctx(ctx, True)) if node.under else None
+        widest = max(over.width if over else 0.0, under.width if under else 0.0)
+        if node.arrow:
+            left = isinstance(node.base.items[0], Sym) and node.base.items[0].ch == "←"
+            width, y, head = max(widest + 0.4 * size, 0.9 * size), -self.axis(size), 0.13 * size
+            base = Box(width=width, height=-y + head, depth=0.0)
+            tip, back = (0.0, head) if left else (width, -head)
+            base.prims.append(Rule(0.0, y, width, y, self.rule))
+            wings = ((tip + back, y - head * 0.8), (tip, y), (tip + back, y + head * 0.8))
+            base.prims.append(Curve(wings, self.rule))
+            low = y
+        else:
+            base = self.row(node.base, Context(size, ctx.script, ctx.cramped))
+            low = base.depth
+        width = max(base.width, widest)
+        out = Box(width=width, height=base.height, depth=base.depth, tall=True)
+        out.add(base, (width - base.width) / 2)
+        gap = 0.1 * size
+        if over is not None:
+            y = -(base.height + gap + over.depth)
+            out.add(over, (width - over.width) / 2, y)
+            out.height = -y + over.height
+        if under is not None:
+            y = low + gap + under.height
+            out.add(under, (width - under.width) / 2, y)
+            out.depth = max(base.depth, y + under.depth)
         return out

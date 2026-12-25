@@ -138,6 +138,8 @@ class NotebookStyle:
     drawing: str = "pencil"
     """Jadval va shakllar: pencil — oddiy qalamda, pen — yozuv ruchkasida."""
     tones: PaperTones = PaperTones()
+    natural: bool = True
+    """Chatda oddiy yozilgan matematika ham formula: `1/2`, `x >= 5`, `lim x->0` (`$...$` siz)."""
     lone_names: bool = True
     """Matndagi yakka bosh harf — nuqta nomi («A nuqta»). Ingliz tilida bu «I» yoki «A» so'zi."""
 

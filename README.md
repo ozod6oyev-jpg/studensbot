@@ -76,6 +76,9 @@ uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 
 - `# Sarlavha` — o'rtada; `\qalam{matn}` — oddiy qalamda.
 - Jadval: `| a | b |` qatorlari. Shakl: `[uchburchak ABC AB=3 BC=5 AC=4]`, grafik: `[grafik y=x^2 x=-3..3]`.
+- Matematika oddiy yoziladi: `(x+1)/(x-2)`, `x^2`, `√(x+1)`, `lim x->0`, `∫_0^1 x^2 dx`, `(1 2; 3 4)`, `{ x+y=5; x-y=1`;
+  LaTeX ham ishlaydi. Tushunarsiz joy haqida bot yozuvdan keyin aytadi. Namunalar: `daftar/notebook/cheatsheet.py`.
+- Koordinata chizmalari: `[vektor a=(3;1)]`, `[koordinata A(1;1) B(5;1)]`, `[fazo A(2;3;4)]`, `[o'q (-2;5]]`.
 - «Yangi daftar» besh fanni taklif qiladi (`daftar/notebook/subjects.py`): matematika, fizika, ingliz tili — katak,
   dinshunoslik — yo'l-yo'l, kompyuter grafikasi — oq A4 varaq.
 - Buyruq faqat `/start`; qolgani tugmalarda.

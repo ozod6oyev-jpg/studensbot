@@ -334,3 +334,13 @@ def test_photo_settings(h: Harness):
 
 def test_help_fits_one_message(h: Harness):
     assert len(ui.help_text()) < 4096
+
+
+def test_guide_button_sends_pictures(h: Harness):
+    album = [c for c in h.press(ui.Guide(topic="math").pack()) if isinstance(c, SendMediaGroup)]
+    assert len(album) == 1 and len(album[0].media) == 3
+
+
+def test_unclear_maths_is_reported_after_writing(h: Harness):
+    h.store.set_active(OWNER, h.store.create_notebook(OWNER, 12, Paper.GRID).id)
+    assert "Noma'lum buyruq" in texts(h.text(r"a + \foo = 2"))

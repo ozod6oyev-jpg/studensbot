@@ -24,7 +24,7 @@ import skia
 from daftar.engine.fonts import Font
 from daftar.engine.rng import Rng
 from daftar.engine.style import INKS, NotebookStyle
-from daftar.engine.symbols import SYMBOLS, Stroke
+from daftar.engine.symbols import Stroke, Symbol
 
 CONNECTED_CATEGORIES = frozenset({"kursiv", "ozbek"})
 """Harflari bir-biriga ulanadigan (yozma) shrift toifalari."""
@@ -324,11 +324,16 @@ class Pen:
         self.canvas.drawTextBlob(font.blob(gid, size), 0, 0, paint)
         self.canvas.restore()
 
-    def symbol(self, ch: str, x: float, baseline: float, size: float, frame: WordFrame | None) -> None:
-        """Shriftda yo'q belgini qalam harakatlari bilan chizadi."""
-        symbol = SYMBOLS.get(ch)
-        if symbol is None:
-            return
+    def symbol(
+        self,
+        symbol: Symbol,
+        x: float,
+        baseline: float,
+        size: float,
+        frame: WordFrame | None,
+        nib_size: float | None = None,
+    ) -> None:
+        """Shriftda yo'q belgini qalam harakatlari bilan chizadi (`nib_size` — qalam qalinligi shu o'lchamdan)."""
         rng = self.rng
         dx = rng.signed() * self.jitter * 0.6
         dy = rng.signed() * self.jitter * 0.5
@@ -337,7 +342,7 @@ class Pen:
         strength = (1 - rng.next() * self.wobble * 0.16) * (frame.strength if frame else 1.0)
         m = self._frame_matrix(baseline, frame)
         m.preTranslate(dx, dy)
-        self.strokes(symbol.strokes, x, baseline, size, strength, m)
+        self.strokes(symbol.strokes, x, baseline, size, strength, m, min(size, nib_size or size))
 
     def strokes(
         self,
@@ -347,6 +352,7 @@ class Pen:
         size: float,
         strength: float = 1.0,
         matrix: skia.Matrix | None = None,
+        nib_size: float | None = None,
     ) -> None:
         """Qalam harakatlari (em, y yuqoriga) — dumaloq uchli chiziqlar bilan."""
         for stroke in strokes:
@@ -365,7 +371,7 @@ class Pen:
                 path.transform(matrix)
             paint = skia.Paint(self._paint(strength, 0.0))
             paint.setStyle(skia.Paint.kStroke_Style)
-            paint.setStrokeWidth(max(0.02, stroke.width) * size * max(0.8, self.weight))
+            paint.setStrokeWidth(max(0.02, stroke.width) * (nib_size or size) * max(0.8, self.weight))
             paint.setStrokeCap(skia.Paint.kRound_Cap)
             paint.setStrokeJoin(skia.Paint.kRound_Join)
             self.canvas.drawPath(path, paint)

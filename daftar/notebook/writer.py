@@ -36,6 +36,8 @@ class WriteResult:
     leftover: str = ""
     """Sig'magan qism (daftar to'ldi yoki bir xabar uchun betlar chegarasi)."""
     full: bool = False
+    warnings: list[str] = field(default_factory=list)
+    """Yozilgandek chiqmagan joylar (tushunarsiz buyruq, shriftda yo'q belgi) — foydalanuvchiga aytiladi."""
     error: str | None = None
 
     @property
@@ -99,6 +101,8 @@ def plan(
         skip = 0
 
     result.changed = sorted(changes)
+    if changes:
+        result.warnings = layout_for(body, style_for(notebook, result.changed[0], snapshot, prefs))[1]
     result.leftover = (remaining + (" " + result.leftover if result.leftover else "")).strip()
     result.full = bool(remaining) and index >= notebook.capacity
     return [changes[i] for i in result.changed], result

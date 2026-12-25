@@ -1,217 +1,25 @@
-"""Geometrik shakllar va grafiklar: `[uchburchak ABC AB=3 BC=4 AC=5]` → qalam chiziqlari.
+"""Geometrik shakllar: `[uchburchak ABC AB=3 BC=4 AC=5]` → qalam chiziqlari.
 
 Shakl alohida qatorda, kvadrat qavs ichida yoziladi: nomi, uchlari va `kalit=qiymat` lar.
 Natija — formula qutisi (`Box`): chiziqlar qalamda, harf va sonlar ruchkada chiziladi.
+Grafik, vektor va koordinata chizmalari — `plot.py` da.
 """
 
 from __future__ import annotations
 
-import ast
-import contextlib
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
 
-from daftar.engine.math.typeset import Box, Curve, Glyph, GlyphSource, Rule
+from daftar.engine.math.typeset import Box, GlyphSource
+from daftar.engine.plot import PLOTS, compile_function
+from daftar.engine.sketch import Point, Sketch, Spec, center_of, lerp
 
-Point = tuple[float, float]
+__all__ = ["SHAPES", "Sketch", "Spec", "compile_function", "draw_shape", "parse_shape"]
 
 _LINE = re.compile(r"^\s*\[\s*([^\W\d_][\w'ʻʼ‘’`-]*)\s*(.*?)\s*\]\s*$")
 _OPTION = re.compile(r"([^\s=]+)\s*=\s*(\S+)")
 _APOSTROPHES = str.maketrans("ʻʼ‘’`", "'''''")
-_NUMBER = re.compile(r"^\d+(?:[.,]\d+)?")
-
-
-@dataclass
-class Spec:
-    name: str
-    labels: list[str]
-    options: dict[str, str]
-    raw: str
-
-    def number(self, *keys: str) -> float | None:
-        for key in keys:
-            match = _NUMBER.match(self.options.get(key, ""))
-            if match:
-                value = float(match.group().replace(",", "."))
-                if 0 < value < 1e6:
-                    return value
-        return None
-
-    def side(self, a: str, b: str) -> str | None:
-        return self.options.get(a + b) or self.options.get(b + a)
-
-    def side_length(self, a: str, b: str) -> float | None:
-        return self.number(a + b, b + a)
-
-    def vertices(self, default: str) -> list[str]:
-        """Uchlar nomi; berilmagani standart harflar bilan to'ldiriladi (`-` — nomsiz)."""
-        if self.labels == ["-"]:
-            return [""] * len(default)
-        given = self.labels[: len(default)]
-        return given + [ch for ch in default if ch not in given][: len(default) - len(given)]
-
-
-@dataclass
-class Sketch:
-    """Chizma: koordinatalar pikselda, y yuqoriga musbat."""
-
-    glyphs: GlyphSource
-    size: float
-    unit: float
-    """Katak o'lchami — shakllar shunga karrali."""
-    ruled: float = 0.0
-    """Yo'l-yo'l daftarda chiziqlar orasi (0 — katak yoki toza qog'oz)."""
-    prims: list = field(default_factory=list)
-
-    @property
-    def row(self) -> float:
-        """Qog'ozdagi gorizontal chiziqlar orasi: shakl asoslari shu chiziqlar ustiga tushadi."""
-        return self.ruled or self.unit
-
-    def fit(self, points: list[Point], cols: float = 9, rows: float = 6) -> list[Point]:
-        """Shaklni kerakli o'lchamga keltiradi: tomonlari imkon qadar qog'oz chiziqlari ustidan o'tadi."""
-        xs, ys = [x for x, _ in points], [y for _, y in points]
-        width, height = max(xs) - min(xs) or 1, max(ys) - min(ys) or 1
-        k = min(cols * self.unit / width, rows * self.unit / height)
-        k = max(1, round(height * k / self.row)) * self.row / height
-        if width * k > (cols + 1.5) * self.unit:
-            k = cols * self.unit / width
-        kx = k
-        if not self.ruled:
-            # Katak daftarda eni ham katakka karrali; tik tomonli shaklda burchak buzilmaydi.
-            snapped = max(1, round(width * k / self.unit)) * self.unit / width
-            upright = (
-                sum(abs(x - min(xs)) < 1e-6 for x in xs) > 1 or sum(abs(x - max(xs)) < 1e-6 for x in xs) > 1
-            )
-            if upright or abs(snapped / k - 1) < 0.05:
-                kx = snapped
-        return [((x - min(xs)) * kx, (y - min(ys)) * k) for x, y in points]
-
-    @property
-    def pen(self) -> float:
-        return max(1.5, self.size * 0.06)
-
-    def line(self, a: Point, b: Point, width: float = 1.0) -> None:
-        self.prims.append(Rule(a[0], -a[1], b[0], -b[1], self.pen * width, drawing=True))
-
-    def dashed(self, a: Point, b: Point) -> None:
-        length = math.dist(a, b)
-        count = max(1, round(length / (self.unit * 0.55)))
-        for i in range(count):
-            t0, t1 = i / count, (i + 0.58) / count
-            self.line(_lerp(a, b, t0), _lerp(a, b, t1), 0.85)
-
-    def polygon(self, points: list[Point]) -> None:
-        for i, point in enumerate(points):
-            self.line(point, points[(i + 1) % len(points)])
-
-    def curve(self, points: list[Point], width: float = 1.0) -> None:
-        self.prims.append(Curve(tuple((x, -y) for x, y in points), self.pen * width, True, drawing=True))
-
-    def ellipse(
-        self, c: Point, rx: float, ry: float, start: float = 0, end: float = 360, dash: bool = False
-    ) -> None:
-        steps = max(6, round(abs(end - start) / 10))
-        points = [
-            (c[0] + rx * math.cos(math.radians(a)), c[1] + ry * math.sin(math.radians(a)))
-            for a in (start + (end - start) * i / steps for i in range(steps + 1))
-        ]
-        if dash:
-            for i in range(0, len(points) - 1, 2):
-                self.line(points[i], points[i + 1], 0.85)
-        else:
-            self.curve(points)
-
-    def dot(self, p: Point) -> None:
-        self.line(p, (p[0] + 0.6, p[1]), 2.6)
-
-    def label(self, text: str | None, center: Point, scale: float = 1.0) -> None:
-        if not text:
-            return
-        text = self.glyphs.printed(text, always=True)
-        measured = self.glyphs.measure(text)
-        if measured is None:
-            return
-        size = self.size * scale
-        x = center[0] - measured[0] * size / 2
-        y = center[1] - (measured[1] - measured[2]) * size / 2
-        self.prims.append(Glyph(text, x, -y, size))
-
-    def outside(self, text: str | None, point: Point, origin: Point, gap: float = 0.62) -> None:
-        """Yozuv nuqtaning tashqarisida — `origin` dan uzoqlashgan tomonda."""
-        if not text:
-            return
-        dx, dy = point[0] - origin[0], point[1] - origin[1]
-        length = math.hypot(dx, dy) or 1.0
-        measured = self.glyphs.measure(self.glyphs.printed(text, always=True))
-        half = measured[0] * self.size / 2 if measured else 0.0
-        reach = self.size * gap
-        extra = max(0.0, half - self.size * 0.25)
-        x = point[0] + dx / length * (reach + extra)
-        self.label(text, (x, point[1] + dy / length * reach))
-
-    def side_label(self, text: str | None, a: Point, b: Point, origin: Point) -> None:
-        if not text:
-            return
-        mid = _lerp(a, b, 0.5)
-        nx, ny = b[1] - a[1], a[0] - b[0]
-        if nx * (mid[0] - origin[0]) + ny * (mid[1] - origin[1]) < 0:
-            nx, ny = -nx, -ny
-        self.outside(text, mid, (mid[0] - nx, mid[1] - ny), 0.6)
-
-    def right_angle(self, corner: Point, a: Point, b: Point) -> None:
-        d = self.unit * 0.42
-        pa = _lerp(corner, a, d / (math.dist(corner, a) or 1))
-        pb = _lerp(corner, b, d / (math.dist(corner, b) or 1))
-        far = (pa[0] + pb[0] - corner[0], pa[1] + pb[1] - corner[1])
-        self.line(pa, far, 0.8)
-        self.line(far, pb, 0.8)
-
-    def angle(self, corner: Point, a: Point, b: Point, text: str | None) -> None:
-        a0 = math.degrees(math.atan2(a[1] - corner[1], a[0] - corner[0]))
-        a1 = math.degrees(math.atan2(b[1] - corner[1], b[0] - corner[0]))
-        delta = (a1 - a0 + 180) % 360 - 180
-        r = self.unit * 0.85
-        self.ellipse(corner, r, r, a0, a0 + delta)
-        middle = math.radians(a0 + delta / 2)
-        reach = r + self.size * 0.62
-        self.label(text, (corner[0] + reach * math.cos(middle), corner[1] + reach * math.sin(middle)), 0.75)
-
-    def box(self) -> Box:
-        """Chizmani chap past burchagi asosiy chiziqqa keladigan qilib qutiga soladi."""
-        xs: list[float] = []
-        ys: list[float] = []
-        for prim in self.prims:
-            if isinstance(prim, Rule):
-                xs += [prim.x1, prim.x2]
-                ys += [prim.y1, prim.y2]
-            elif isinstance(prim, Curve):
-                xs += [x for x, _ in prim.points]
-                ys += [y for _, y in prim.points]
-            else:
-                advance, top, bottom = self.glyphs.measure(prim.text) or (0.0, 0.0, 0.0)
-                xs += [prim.x, prim.x + advance * prim.size]
-                ys += [prim.y - top * prim.size, prim.y + bottom * prim.size]
-        if not xs:
-            return Box()
-        left, bottom = min(xs), max(ys)
-        # Shakl chiziqlari qog'oz chiziqlariga tushsin: siljish katakka (yo'l-yo'lda — qatorga) karrali.
-        dx = math.ceil(-left / self.unit - 0.05) * self.unit
-        dy = -math.ceil(bottom / self.row - 0.35 * self.unit / self.row) * self.row
-        out = Box(width=max(xs) + dx, height=-(min(ys) + dy), depth=max(0.0, bottom + dy))
-        out.add(Box(prims=self.prims), dx, dy)
-        return out
-
-
-def _lerp(a: Point, b: Point, t: float) -> Point:
-    return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-
-
-def _center(points: list[Point]) -> Point:
-    return sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points)
-
 
 # ---------------------------------------------------------------------------- tekis shakllar
 
@@ -254,7 +62,7 @@ def _triangle_points(spec: Spec, names: list[str]) -> list[Point]:
 def _triangle(s: Sketch, spec: Spec) -> None:
     names = spec.vertices("ABC")
     points = s.fit(_triangle_points(spec, names))
-    center = _center(points)
+    center = center_of(points)
     s.polygon(points)
     for i, name in enumerate(names):
         s.outside(name, points[i], center)
@@ -278,7 +86,7 @@ def _triangle(s: Sketch, spec: Spec) -> None:
 def _quad(s: Sketch, spec: Spec, points: list[Point], square_corner: bool) -> None:
     names = spec.vertices("ABCD")
     points = s.fit(points)
-    center = _center(points)
+    center = center_of(points)
     s.polygon(points)
     for i, name in enumerate(names):
         j = (i + 1) % 4
@@ -485,191 +293,105 @@ def _sphere(s: Sketch, spec: Spec) -> None:
         s.label(text, (r * 1.45, r + s.size * 0.48))
 
 
-# ---------------------------------------------------------------------------- grafik
-
-_FUNCTIONS: dict[str, Callable[[float], float]] = {
-    "sin": math.sin,
-    "cos": math.cos,
-    "tg": math.tan,
-    "tan": math.tan,
-    "ctg": lambda x: 1 / math.tan(x),
-    "sqrt": math.sqrt,
-    "ln": math.log,
-    "lg": math.log10,
-    "log": math.log10,
-    "exp": math.exp,
-    "abs": abs,
-}
-_CONSTANTS = {"pi": math.pi, "e": math.e}
+# ---------------------------------------------------------------------------- chiziqlar
 
 
-def compile_function(source: str, variable: str = "x") -> Callable[[float], float]:
-    """`2x^2 - sin(x)` → funksiya. Faqat arifmetika va ma'lum funksiyalar (eval ishlatilmaydi)."""
-    if len(source) > 120:
-        raise ValueError("ifoda juda uzun")
-    text = source.replace("^", "**").replace("·", "*").replace("−", "-").replace(",", ".")
-    text = re.sub(r"(\d|\))\s*(?=[A-Za-z(])", r"\1*", text)
-    tree = ast.parse(text, mode="eval").body
-
-    def run(node: ast.AST, x: float) -> float:
-        match node:
-            case ast.Constant(value=int() | float() as value):
-                return float(value)
-            case ast.Name(id=name) if name == variable:
-                return x
-            case ast.Name(id=name) if name in _CONSTANTS:
-                return _CONSTANTS[name]
-            case ast.UnaryOp(op=ast.USub(), operand=operand):
-                return -run(operand, x)
-            case ast.UnaryOp(op=ast.UAdd(), operand=operand):
-                return run(operand, x)
-            case ast.BinOp(left=left, op=op, right=right):
-                a, b = run(left, x), run(right, x)
-                match op:
-                    case ast.Add():
-                        return a + b
-                    case ast.Sub():
-                        return a - b
-                    case ast.Mult():
-                        return a * b
-                    case ast.Div():
-                        return a / b
-                    case ast.Pow():
-                        value = a**b
-                        if isinstance(value, complex):
-                            raise ValueError("haqiqiy son emas")
-                        return value
-            case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if name in _FUNCTIONS:
-                return float(_FUNCTIONS[name](run(arg, x)))
-        raise SyntaxError("noma'lum ifoda")
-
-    # Sinov hisobi: ifoda noto'g'ri bo'lsa — SyntaxError; 1/(x-1) kabilar shu nuqtada aniqlanmagan xolos.
-    with contextlib.suppress(ArithmeticError, ValueError):
-        run(tree, 1.0)
-    return lambda x: run(tree, x)
-
-
-def _nice_step(span: float, count: int) -> float:
-    raw = span / max(1, count)
-    power = 10 ** math.floor(math.log10(raw))
-    return next(m * power for m in (1, 2, 5, 10) if m * power >= raw * 0.999)
-
-
-_POINT = re.compile(r"\(\s*(-?\d+(?:[.,]\d+)?)\s*[;,]\s*(-?\d+(?:[.,]\d+)?)\s*\)")
-
-
-def _graph(s: Sketch, spec: Spec) -> None:
-    raw = spec.raw
-    options = dict(spec.options)
-    axes = re.split(r"[,;]", options.get("o'qlar", "x,y"))
-    ax, ay = (axes + ["y"])[:2]
-    interval = re.search(r"(?:^|\s)[^\W\d]\s*=\s*(-?[\d.,]+?)\s*\.\.\s*(-?[\d.,]+)", raw)
-    x0, x1 = (float(v.replace(",", ".")) for v in interval.groups()) if interval else (-4.0, 4.0)
-    formula = re.search(
-        r"(?:^|\s)([^\W\d]\w*)\s*=\s*([^=]+?)(?=\s+[^\W\d][\w']*\s*=|\s*\(\s*-?\d+[\d.,]*\s*[;,]|$)", raw
-    )
-    points = [tuple(float(v.replace(",", ".")) for v in m) for m in _POINT.findall(raw)]
-    samples: list[Point | None] = []
-    if formula and ".." not in formula.group(2):
-        source = formula.group(2)
-        names = set(re.findall(r"[A-Za-z]+", source)) - set(_FUNCTIONS) - set(_CONSTANTS)
-        f = compile_function(source, names.pop() if len(names) == 1 else "x")
-        if x1 <= x0:
-            raise ValueError("oraliq noto'g'ri")
-        for i in range(121):
-            x = x0 + (x1 - x0) * i / 120
-            try:
-                y = f(x)
-                samples.append((x, y) if math.isfinite(y) else None)
-            except (ArithmeticError, ValueError):
-                samples.append(None)
-    elif not points:
-        raise ValueError("funksiya yoki nuqtalar yo'q")
-    if points and not samples:
-        x0, x1 = min(0.0, *(p[0] for p in points)), max(0.0, *(p[0] for p in points))
-    ys = sorted([p[1] for p in samples if p] + [p[1] for p in points])
-    if not ys:
-        raise ValueError("oraliqda qiymat yo'q")
-    trim = len(ys) // 12 if ys[-1] - ys[0] > 60 else 0
-    y0, y1 = min(0.0, ys[trim]), max(0.0, ys[-1 - trim])
-    x0, x1 = min(0.0, x0), max(0.0, x1)
-    step_x, step_y = _nice_step((x1 - x0) or 1, 8), _nice_step((y1 - y0) or 1, 6)
-    cols = max(2, math.ceil(x1 / step_x - 1e-9) - math.floor(x0 / step_x + 1e-9))
-    rows = max(2, math.ceil(y1 / step_y - 1e-9) - math.floor(y0 / step_y + 1e-9))
-    u = s.unit * (2 if cols <= 6 and rows <= 4 else 1)
-    left, low = math.floor(x0 / step_x + 1e-9), math.floor(y0 / step_y + 1e-9)
-
-    def place(x: float, y: float) -> Point:
-        return x / step_x * u, y / step_y * u
-
-    xa, xb = (left - 0.6) * u, (left + cols + 0.9) * u
-    ya, yb = (low - 0.6) * u, (low + rows + 0.9) * u
-    arrow = s.unit * 0.3
-    s.line((xa, 0), (xb, 0))
-    s.line((0, ya), (0, yb))
-    for sign in (1, -1):
-        s.line((xb, 0), (xb - arrow, sign * arrow * 0.55))
-        s.line((0, yb), (sign * arrow * 0.55, yb - arrow))
-    s.label(ax, (xb, -s.size * 0.55))
-    s.label(ay, (-s.size * 0.6, yb - s.size * 0.1))
-    s.label("0", (-s.size * 0.35, -s.size * 0.42), 0.7)
-    every = 2 if u < s.size * 1.15 else 1
-    for i in range(left, left + cols + 1):
-        if i:
-            s.line((i * u, -arrow * 0.35), (i * u, arrow * 0.35), 0.8)
-            if i % every == 0:
-                s.label(_tick(i * step_x), (i * u, -s.size * 0.5), 0.62)
-    for i in range(low, low + rows + 1):
-        if i:
-            s.line((-arrow * 0.35, i * u), (arrow * 0.35, i * u), 0.8)
-            if i % every == 0:
-                text = _tick(i * step_y)
-                s.label(text, (-s.size * (0.22 + 0.2 * len(text)), i * u), 0.62)
-
-    run: list[Point] = []
-    limit_low, limit_high = (low - 0.4) * u, (low + rows + 0.4) * u
-    for sample in [*samples, None]:
-        point = place(*sample) if sample else None
-        if point and limit_low <= point[1] <= limit_high:
-            run.append(point)
-            continue
-        if len(run) > 1:
-            s.curve(run, 1.15)
-        run = []
-    placed = [place(*p) for p in points]
-    if len(placed) > 1 and not samples:
-        s.curve(_through(sorted(placed)), 1.1)
-    for point in placed:
+def _ray(s: Sketch, spec: Spec) -> None:
+    names = spec.vertices("AB")
+    a, b, end = (0.0, 0.0), (6 * s.unit, 0.0), (8 * s.unit, 0.0)
+    s.line(a, end)
+    for name, point in zip(names, (a, b), strict=True):
         s.dot(point)
+        s.label(name, (point[0], s.size * 0.62))
 
 
-def _through(points: list[Point]) -> list[Point]:
-    """Nuqtalarning o'zidan o'tadigan silliq egri (Katmull–Rom)."""
-    padded = [points[0], *points, points[-1]]
-    out: list[Point] = [points[0]]
-    for p0, p1, p2, p3 in zip(padded, padded[1:], padded[2:], padded[3:], strict=False):
-        for i in range(1, 9):
-            t = i / 8
-            out.append(
-                tuple(
-                    0.5
-                    * (
-                        2 * b
-                        + (c - a) * t
-                        + (2 * a - 5 * b + 4 * c - d) * t**2
-                        + (3 * b - a - 3 * c + d) * t**3
-                    )
-                    for a, b, c, d in zip(p0, p1, p2, p3, strict=True)
-                )  # type: ignore[arg-type]
-            )
-    return out
+def _straight(s: Sketch, spec: Spec) -> None:
+    """`[to'g'ri chiziq a]` — nomi bitta harf, `[to'g'ri chiziq AB]` — ikki nuqtadan o'tadi."""
+    names = re.findall(r"[^\W\d_][\d₁']*", spec.raw.split()[-1])
+    s.line((0, 0), (9 * s.unit, 0))
+    if len(names) == 1:
+        s.label(names[0], (8.4 * s.unit, s.size * 0.62))
+        return
+    for name, x in zip(names[:2], (2 * s.unit, 7 * s.unit), strict=True):
+        s.dot((x, 0))
+        s.label(name, (x, s.size * 0.62))
 
 
-def _tick(value: float) -> str:
-    return f"{value:g}".replace(".", ",")
+def _parallel(s: Sketch, spec: Spec) -> None:
+    """Parallel to'g'ri chiziqlar; uchinchi nom — kesuvchi, `burchak=60` — uning qiyaligi."""
+    u = s.unit
+    names = spec.raw.split()
+    names = [n for n in names if "=" not in n]
+    gap = 3 * u if not s.ruled else 2 * s.ruled
+    for y, name in ((gap, names[0]), (0.0, names[1])):
+        s.line((0, y), (10 * u, y))
+        s.label(name, (9.6 * u, y + s.size * 0.55))
+    value = spec.number("burchak", "alfa")
+    if len(names) < 3 and value is None:
+        return
+    tilt = math.radians(min(150.0, max(30.0, value or 60.0)))
+    run = gap / math.tan(tilt)
+    low, high = (4.5 * u - run / 2, 0.0), (4.5 * u + run / 2, gap)
+    start, end = lerp(low, high, -0.45), lerp(low, high, 1.45)
+    s.line(start, end)
+    if len(names) > 2:
+        s.label(names[2], (end[0] - s.size * 0.5, end[1] - s.size * 0.1))
+    if value is not None:
+        for corner in (low, high):
+            s.angle(corner, (corner[0] + u, corner[1]), end, f"{value:g}°")
+
+
+def _perpendicular(s: Sketch, spec: Spec) -> None:
+    u = s.unit
+    names = [*spec.raw.split(), "a", "b"]
+    foot = (4 * u, 0.0)
+    s.line((0, 0), (9 * u, 0))
+    s.line((4 * u, -1.5 * u), (4 * u, 4.5 * u))
+    s.right_angle(foot, (foot[0] + u, 0), (foot[0], u))
+    s.label(names[0], (8.6 * u, s.size * 0.55))
+    s.label(names[1], (4 * u + s.size * 0.5, 4.1 * u))
+
+
+# ---------------------------------------------------------------------------- to'plamlar
+
+_SETS = re.compile(r"^([A-Z])\s*([∩∪\\∖⊂⊆]?)\s*([A-Z])$")
+
+
+def _sets(s: Sketch, spec: Spec) -> None:
+    """Eyler doiralari: `[to'plam A∩B]` — kesishma, `A∪B` — birlashma, `A\\B` — ayirma shtrixlanadi."""
+    match = _SETS.match(spec.raw.strip())
+    if match is None:
+        raise ValueError("to'plam nomlari yo'q")
+    first, sign, second = match.groups()
+    r = 3 * s.unit
+    if sign in ("⊂", "⊆"):
+        s.ellipse((r * 1.3, r), r * 1.3, r, 20, 382)
+        s.ellipse((r * 1.05, r * 0.9), r * 0.6, r * 0.5, 20, 382)
+        s.label(first, (r * 1.05, r * 0.9))
+        s.label(second, (r * 2.0, r * 1.25))
+        return
+    a, b = (r, r), (r * 2.15, r)
+    s.ellipse(a, r, r, 20, 382)
+    s.ellipse(b, r, r, 200, 562)
+    s.label(first, (r * 0.35, r * 2.0))
+    s.label(second, (r * 2.8, r * 2.0))
+    if not sign:
+        return
+
+    def inside(x: float, y: float) -> bool:
+        in_a, in_b = math.dist((x, y), a) < r * 0.98, math.dist((x, y), b) < r * 0.98
+        return (in_a and in_b) if sign == "∩" else (in_a or in_b) if sign == "∪" else (in_a and not in_b)
+
+    s.hatch(inside, 0.0, r * 3.15, 0.0, 2 * r)
 
 
 SHAPES: dict[str, Callable[[Sketch, Spec], None]] = {
+    "nur": _ray,
+    "to'g'ri": _straight,
+    "parallel": _parallel,
+    "perpendikulyar": _perpendicular,
+    "to'plam": _sets,
+    **PLOTS,
     "uchburchak": _triangle,
     "kvadrat": _square,
     "to'rtburchak": _rectangle,
@@ -689,8 +411,21 @@ SHAPES: dict[str, Callable[[Sketch, Spec], None]] = {
     "silindr": _cylinder,
     "shar": _sphere,
     "sfera": _sphere,
-    "grafik": _graph,
 }
+
+
+_CONTENT = {
+    "to'g'ri": re.compile(r"^chiziq\s+\S{1,5}$"),
+    "parallel": re.compile(r"^[^\W\d_]\d?\s+[^\W\d_]\d?(?:\s+[^\W\d_]\d?)?(?:\s+\w+=\d+)?$"),
+    "perpendikulyar": re.compile(r"^(?:[^\W\d_]\d?\s+[^\W\d_]\d?)?$"),
+    "to'plam": _SETS,
+    "birlik": re.compile(r"^aylana\b"),
+    "o'q": re.compile(r"\d"),
+    "koordinata": re.compile(r"^[^\W\d_][\d₀-₉]*'?\s*\("),
+    "vektor": re.compile(r"\("),
+    "fazo": re.compile(r"\("),
+}
+"""Oddiy so'z ham bo'ladigan nomlar: ichidagi yozuv shunga mos bo'lsagina chizma (aks holda matn)."""
 
 
 def parse_shape(line: str) -> Spec | None:
@@ -702,10 +437,12 @@ def parse_shape(line: str) -> Spec | None:
     if name not in SHAPES:
         return None
     raw = match.group(2).translate(_APOSTROPHES)
+    if name in _CONTENT and not _CONTENT[name].search(raw):
+        return None
     options = dict(_OPTION.findall(raw))
     rest = _OPTION.sub(" ", raw).split()
     labels: list[str] = []
-    if rest and name != "grafik":
+    if rest and name not in PLOTS:
         word = rest[0]
         labels = ["-"] if word == "-" else re.findall(r"[^\W\d_][\d₁']*", word)
     return Spec(name, labels, options, raw)

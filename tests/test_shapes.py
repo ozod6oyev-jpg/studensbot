@@ -7,12 +7,12 @@ import pytest
 from daftar.engine import NotebookStyle, Paper, render_notebook
 from daftar.engine.layout import Kind
 from daftar.engine.render import layout_for
-from daftar.engine.shapes import SHAPES, compile_function, parse_shape
+from daftar.engine.shapes import _CONTENT, SHAPES, compile_function, parse_shape
 
 GRID = NotebookStyle(paper=Paper.GRID)
 
 
-@pytest.mark.parametrize("name", sorted(set(SHAPES) - {"grafik"}))
+@pytest.mark.parametrize("name", sorted(set(SHAPES) - set(_CONTENT) - {"grafik"}))
 @pytest.mark.parametrize("paper", list(Paper))
 def test_every_shape_draws(name: str, paper: Paper):
     result = render_notebook(f"[{name} a=5 h=4 r=3]", NotebookStyle(paper=paper))

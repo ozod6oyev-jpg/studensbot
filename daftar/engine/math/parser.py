@@ -1,15 +1,18 @@
-"""LaTeX formulani daraxtga (AST) aylantiradi.
+"""Formulani daraxtga (AST) aylantiradi: LaTeX ham, chatda oddiy yozilgan matematika ham.
 
-Maktab va fanlarda ishlatiladigan qism qo'llanadi: kasr, ildiz, daraja/indeks,
-limit, integral, yig'indi, matritsa, sistema, jadval, qavslar (\\left/\\right),
-ustki belgilar, funksiyalar, fizik birliklar (\\SI). Xato yozilgan joyda parser
-to'xtamaydi — tushunganini chizadi va ogohlantirish qoldiradi.
+LaTeX: kasr, ildiz, daraja/indeks, limit, integral, yig'indi, matritsa, sistema, jadval,
+qavslar (\\left/\\right), ustki belgilar, funksiyalar, fizik birliklar (\\SI).
+Chat yozuvi (`natural`): `x^10`, `x^(n+1)`, `√(x+1)`, `sqrt(5)`, `(a+b)/c`, `lim x->0`,
+`∫[0;1]`, `x1`, `>=`, `2pi`, `vec(AB)`, `½`. Xato yozilgan joyda parser to'xtamaydi —
+tushunganini chizadi va ogohlantirish qoldiradi.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 
+from daftar.engine.math.compose import compose
 from daftar.engine.math.nodes import (
     Accent,
     Array,
@@ -22,21 +25,32 @@ from daftar.engine.math.nodes import (
     Scripts,
     Space,
     Sqrt,
+    Stack,
     Sym,
     Text,
 )
 from daftar.engine.math.tables import (
     ACCENTS,
+    BARE_FUNCTIONS,
     BIG_OPERATORS,
+    BIG_SIGNS,
+    BIG_WORDS,
+    COMBINING,
     DELIMITERS,
+    DOUBLE_STRUCK,
     ENV_FENCES,
     FUNCTIONS,
+    GREEK_WORDS,
     LIMIT_WORDS,
     NAMES,
+    OPERATORS,
     SPACE_WORDS,
     SPACES,
     SUBSCRIPTS,
     SUPERSCRIPTS,
+    UNITS,
+    VULGAR,
+    WRAPPERS,
     char_class,
 )
 
@@ -47,8 +61,6 @@ _IGNORED = frozenset(
         "displaystyle",
         "textstyle",
         "scriptstyle",
-        "limits",
-        "nolimits",
         "hline",
         "left.",
         "mathstrut",
@@ -56,6 +68,9 @@ _IGNORED = frozenset(
         "nonumber",
         "notag",
         "label",
+        "rm",
+        "bf",
+        "it",
     ]
 )
 _STYLE_COMMANDS = frozenset(
@@ -67,13 +82,62 @@ _BIG = frozenset(
 )
 
 
-def parse(src: str, warnings: dict[str, None] | None = None) -> Row:
-    return Parser(src, warnings if warnings is not None else {}).parse()
+_LIMITS = re.compile(r"\\(limits|nolimits)(?![a-zA-Z])\s*")
+_POWER = re.compile(r"[+\-−]?\d+(?:\.\d+)?|[+\-−](?=[a-zA-Zα-ω(\\{])")
+_INDEX_PAIR = re.compile(r"\d(?:,\d)+(?![\d,])")
+_INDEX_RUN = re.compile(r"[a-zA-Z0-9]+")
+_ROOT_INDEX = re.compile(f"([{''.join(SUPERSCRIPTS)}]+)√")
+_APPROACH = re.compile(
+    r"\s*(?P<open>[(\[])?\s*(?P<var>[a-zA-Zα-ω](?:_?\w)?)\s*(?:->|→|\\to(?![a-zA-Z]))\s*(?P<to>[^\s()\[\],;]+)"
+)
+_LOG_BASE = re.compile(r"(\d+)(?=\s*[a-zA-Z(√α-ω]|\s+\d)")
+_ATTACHED = re.compile(r"(\d{1,2})(?!\d|[.,]\d)")
+_PRIMES = str.maketrans({"′": "'", "″": "''", "‴": "'" * 3, **dict.fromkeys("’‘ʻʼ`", "'")})
+_SAME = str.maketrans(dict(zip("⟂⩽⩾⟶⟹⟺⟵•∙⋅∶∣⁄∕△ϕϵµ", "⊥≤≥→⇒⇔←···:|//∆φεμ", strict=True)))
+"""Har xil klaviatura va dasturlardan kelgan bir xil ma'noli belgilar."""
+_DEGREE = re.compile(r"\s*\^\s*(?:\\circ(?![a-zA-Z])|\{\s*\\circ\s*\}|[∘°]|(?<=\d\^)[oо](?![a-zA-Z]))")
+"""45^\\circ, 45^o — daraja belgisi."""
+
+
+def parse(
+    src: str,
+    warnings: dict[str, None] | None = None,
+    natural: bool = False,
+    indexed: frozenset[str] = frozenset(),
+) -> Row:
+    return Parser(src, warnings if warnings is not None else {}, 0, natural, indexed).parse()
+
+
+def index_letters(text: str) -> frozenset[str]:
+    """Matnda `x1`, `y0`, `a11` ko'rinishida raqamlangan harflar — bular indeks (x₁), ko'paytma emas."""
+    found = re.findall(r"(?<![a-z\\^_])([A-Za-zα-ωΔ])(?:[01]|11)(?!\d|[.,]\d|[a-z]{2})", text)
+    return frozenset(found)
+
+
+def canonical(src: str) -> str:
+    """Nusxa olib qo'yilgan matematikani bir xil yozuvga keltiradi: `𝑥` → x, `′` → ', `45^∘` → 45°."""
+    plain = "".join(
+        unicodedata.normalize("NFKC", ch) if "\U0001d400" <= ch <= "\U0001d7ff" else ch for ch in src
+    )
+    plain = plain.replace("_|_", "⊥")  # aks holda `AB _|_ CD` da `_` indeks bo'lib qoladi
+    return _DEGREE.sub("°", plain).translate(_PRIMES).translate(_SAME)
 
 
 class Parser:
-    def __init__(self, src: str, warnings: dict[str, None], depth: int = 0) -> None:
-        self.src = src
+    def __init__(
+        self,
+        src: str,
+        warnings: dict[str, None],
+        depth: int = 0,
+        natural: bool = False,
+        indexed: frozenset[str] = frozenset(),
+    ) -> None:
+        self.natural = natural
+        """Chat yozuvi (False — `$...$` ichidagi aniq LaTeX)."""
+        self.indexed = indexed
+        self.braces = 0
+        """Ochilgan, lekin guruh emas, belgi sifatida yozilgan `{` lar soni (to'plam)."""
+        self.src = src if depth else canonical(src)
         self.i = 0
         self.warnings = warnings
         self.depth = depth
@@ -135,7 +199,7 @@ class Parser:
         if self.depth >= MAX_DEPTH:
             self.warn("Formula juda chuqur — bir qismi chizilmadi")
             return Row()
-        return Parser(text, self.warnings, self.depth + 1).parse()
+        return Parser(text, self.warnings, self.depth + 1, self.natural, self.indexed).parse()
 
     # ------------------------------------------------------------------ asosiy
 
@@ -144,111 +208,355 @@ class Parser:
 
     def row(self, stop: str = "", until_right: bool = False) -> Row:
         items: list[Node] = []
+        gaps: list[bool] = []
+        gap = False
         while self.i < len(self.src):
             ch = self.src[self.i]
-            if stop and ch == stop:
+            if stop and ch == stop and not self.braces:
                 break
             if until_right and self.at_command("right"):
                 break
-            node = self.atom()
+            if ch in " \t\n":
+                gap = True
+            node = self.atom(items, gap)
             if node is None:
                 continue
             items.append(self.scripts(node))
-        return Row(items)
+            gaps.append(gap)
+            gap = False
+        return Row(compose(items, gaps, self.natural))
+
+    def group(self, stop: str) -> Row:
+        """Ochilgan qavsdan keyingi ichki ifoda, yopuvchi qavs bilan birga o'qiladi."""
+        saved, self.braces = self.braces, 0
+        body = self.row(stop=stop)
+        self.braces = saved
+        if self.peek() == stop:
+            self.i += 1
+        else:
+            self.warn(f"Yopilmagan qavs: {'{' if stop == '}' else '(' if stop == ')' else '['}")
+        return body
 
     def arg(self) -> Row:
         """Buyruq argumenti: `{...}` guruhi yoki bitta belgi/buyruq."""
         self.skip_spaces()
         if self.peek() == "{":
             self.i += 1
-            group = self.row(stop="}")
-            if self.peek() == "}":
-                self.i += 1
-            else:
-                self.warn("Yopilmagan qavs: {")
-            return group
+            return self.group("}")
         node = None
         while node is None and self.i < len(self.src) and self.peek() not in "}":
-            node = self.atom()
+            node = self.atom([], False)
         return Row([node]) if node is not None else Row()
 
-    def script_arg(self) -> Row:
+    def round_group(self) -> Row | None:
+        """`(...)` — faqat yopilgan bo'lsa; qavslarning o'zi natijaga kirmaydi."""
+        level = 0
+        for j in range(self.i, len(self.src)):
+            level += {"(": 1, ")": -1}.get(self.src[j], 0)
+            if level == 0:
+                inside = self.src[self.i + 1 : j]
+                self.i = j + 1
+                return self.sub(inside)
+        return None
+
+    def script_arg(self, mark: str, base: Node) -> Row:
+        """Daraja yoki indeks. Son va qavs butunicha olinadi: `x^10`, `x^(n+1)`, `10^-3`, `a_12`."""
+        self.skip_spaces()
+        ch = self.peek()
+        if ch == "(":
+            save = self.i
+            body = self.round_group()
+            if body is not None and body.items:
+                if len(body.items) == 1:  # f^(n), y^(4) — hosila tartibi: qavs ataylab yozilgan
+                    return Row([Sym("(", Cls.OPEN), *body.items, Sym(")", Cls.CLOSE)])
+                return body
+            self.i = save
+        if mark == "^" and ch == "*":
+            self.i += 1
+            return Row([Sym("∗")])
+        pair = _INDEX_PAIR.match(self.src, self.i) if mark == "_" else None
+        if pair and self.natural:  # x_1,2 — ikkala ildiz
+            self.i = pair.end()
+            return self.sub(pair.group())
+        match = _POWER.match(self.src, self.i)
+        if match:
+            self.i = match.end()
+            row = self.sub(match.group())
+            if match.group() in "+-−":
+                row.items += self.arg().items
+            return row
+        run = _INDEX_RUN.match(self.src, self.i)
+        exponential = isinstance(base, Sym) and base.ch == "e"
+        if self.natural and run and len(run.group()) > 1 and (mark == "_" or exponential):
+            after = self.src[run.end() : run.end() + 1]
+            if after not in ("^", "_"):
+                self.i = run.end()
+                if len(run.group()) > 2 and run.group().isalpha():
+                    return Row([Text(run.group())])  # F_ishq, x_max
+                return self.sub(run.group())
         return self.arg()
 
     def scripts(self, base: Node) -> Node:
         sub: Row | None = None
         sup: Row | None = None
+        if isinstance(base, Scripts) and base.auto:
+            base, sub = base.base, base.sub
         while self.i < len(self.src):
             save = self.i
             self.skip_spaces()
             ch = self.peek()
-            if ch == "^" and sup is None:
+            limits = _LIMITS.match(self.src, self.i)
+            if limits:
+                self.i = limits.end()
+                if isinstance(base, BigOp):
+                    base.limits = limits.group(1) == "limits"
+            elif ch == "^" and sup is None:
                 self.i += 1
-                sup = self.script_arg()
+                sup = self.script_arg("^", base)
             elif ch == "_" and sub is None:
                 self.i += 1
-                sub = self.script_arg()
-            elif ch in SUPERSCRIPTS:
-                digits = ""
-                while self.peek() in SUPERSCRIPTS and self.peek():
-                    digits += SUPERSCRIPTS[self.peek()]
-                    self.i += 1
-                sup = Row([*(sup.items if sup else []), *(Sym(d, char_class(d)) for d in digits)])
-            elif ch in SUBSCRIPTS:
-                digits = ""
-                while self.peek() in SUBSCRIPTS and self.peek():
-                    digits += SUBSCRIPTS[self.peek()]
-                    self.i += 1
-                sub = Row([*(sub.items if sub else []), *(Sym(d) for d in digits)])
+                sub = self.script_arg("_", base)
+            elif ch and ch in SUPERSCRIPTS and not (self.i > save and _ROOT_INDEX.match(self.src, self.i)):
+                sup = Row([*(sup.items if sup else []), *self.unicode_run(SUPERSCRIPTS)])
+            elif ch and ch in SUBSCRIPTS:
+                sub = Row([*(sub.items if sub else []), *self.unicode_run(SUBSCRIPTS)])
             else:
                 self.i = save
                 break
+        if sub is None and isinstance(base, BigOp) and self.natural:
+            sub, sup = self.bracket_limits(base, sup)
         if sub is None and sup is None:
             return base
         return Scripts(base, sub, sup)
 
-    def atom(self) -> Node | None:
+    def unicode_run(self, table: dict[str, str]) -> list[Node]:
+        nodes: list[Node] = []
+        while self.peek() and self.peek() in table:
+            ch = table[self.peek()]
+            nodes.append(Sym(ch, char_class(ch)))
+            self.i += 1
+        return nodes
+
+    def bracket_limits(self, base: BigOp, sup: Row | None) -> tuple[Row | None, Row | None]:
+        """`∫[0;1]`, `∑[n=1;∞]` — quyi va yuqori chegara; `lim x->0`, `lim(x→∞)` — intilish."""
+        if base.symbol in LIMIT_WORDS:
+            match = _APPROACH.match(self.src, self.i)
+            if match is None:
+                return None, sup
+            end = match.end()
+            if match["open"]:
+                tail = re.compile(r"\s*[)\]]").match(self.src, end)
+                if tail is None:
+                    return None, sup
+                end = tail.end()
+            self.i = end
+            to = re.sub(r"([\d∞a-z])([+\-−])$", r"\1^{\2}", match["to"])
+            return Row([*self.sub(match["var"]).items, Sym("→", Cls.REL), *self.sub(to).items]), sup
+        match = re.compile(r"\[([^\[\];]+);([^\[\];]+)\]").match(self.src, self.i)
+        if match is None or base.word:
+            return None, sup
+        self.i = match.end()
+        return self.sub(match[1].strip()), self.sub(match[2].strip())
+
+    def atom(self, before: list[Node], gap: bool) -> Node | None:
+        """Navbatdagi bo'lak. `before` — shu qatordagi oldingi bo'laklar, `gap` — oldida bo'shliq bormi."""
         ch = self.src[self.i]
-        if ch in " \t\n~":
+        if ch in " \t\n~" and not (ch == "~" and self.natural):
             self.i += 1
             return None
         if ch == "{":
             self.i += 1
-            group = self.row(stop="}")
-            if self.peek() == "}":
-                self.i += 1
-            return group
+            if self.natural and self.peek() not in ("}", "\\", "") and "}" in self.src[self.i :]:
+                self.braces += 1  # `A = {1; 2}` — to'plam, qavs yoziladi
+                return Sym("{", Cls.OPEN)
+            return self.group("}")
         if ch == "}":
             self.i += 1
+            if self.braces:
+                self.braces -= 1
+                return Sym("}", Cls.CLOSE)
             return None
         if ch == "\\":
             self.i += 1
             return self.command()
         if ch in "^_":
             # Asosi yo'q daraja: `^2` — bo'sh asosga yoziladi.
+            if self.i + 1 >= len(self.src):
+                self.i += 1
+                return None
             return Row()
-        if ch == "√":
+        root = _ROOT_INDEX.match(self.src, self.i)
+        if root:
+            index = Row(self.unicode_run(SUPERSCRIPTS))
             self.i += 1
-            return Sqrt(self.arg())
+            return Sqrt(self.radicand(), index)
+        if ch in "√∛∜":
+            self.i += 1
+            return Sqrt(self.radicand(), Row([Sym({"∛": "3", "∜": "4"}[ch])]) if ch != "√" else None)
+        if ch in VULGAR:
+            self.i += 1
+            top, bottom = VULGAR[ch]
+            return Frac(Row([Sym(d) for d in str(top)]), Row([Sym(d) for d in str(bottom)]))
+        if ch in BIG_SIGNS or (ch == "Σ" and self.peek(1) in ("_", "[")):
+            self.i += 1
+            symbol, limits, scale = BIG_OPERATORS[BIG_SIGNS.get(ch, "sum")]
+            return BigOp(symbol, limits=limits, scale=scale)
         if ch == "&":
             self.i += 1
             return None
         if ch.isascii() and ch.isalpha():
-            # `sin x`, `lim_{x→0}` — backslashsiz yozilgan funksiya nomlari ham taniladi.
-            match = _NAME.match(self.src, self.i)
-            word = match.group(0) if match else ch
-            if word in FUNCTIONS:
-                self.i += len(word)
-                return Text(word, Cls.OP)
-            if word in LIMIT_WORDS:
-                self.i += len(word)
-                return BigOp(word, limits=True, word=True)
+            node = self.bare_word(before, gap)
+            if node is not None:
+                return node
+        accent = COMBINING.get(self.peek(1))
+        if accent:
+            self.i += 2
+            body = [Sym(ch, char_class(ch))]
+            if (
+                ch.isupper()
+                and before
+                and not gap
+                and isinstance(before[-1], Sym)
+                and before[-1].ch.isupper()
+            ):
+                body.insert(0, before.pop())  # AB⃗ — belgi ikkala harf ustida
+                before.append(Accent(accent, Row(body)))
+                return None
+            return Accent(accent, Row(body))
+        node = self.typed_operator(before, gap)
+        if node is not None:
+            return node
         self.i += 1
-        if ch == "-":
+        if ch in "-–—":
             ch = "−"
+        elif ch == "~":
+            ch = "∼"
         elif ch == "*":
             ch = "·"
         return Sym(ch, char_class(ch), spaced=self.peek() in (" ", "\t", "~"))
+
+    # ------------------------------------------------------------------ chat yozuvi
+
+    def bare_word(self, before: list[Node], gap: bool) -> Node | None:
+        """Teskari chiziqsiz yozilgan so'z: `sin x`, `lim`, `2pi`, `sqrt(x+1)`, `vec(AB)`, `x1`, `5 kg`."""
+        match = _NAME.match(self.src, self.i)
+        assert match is not None
+        word = match.group()
+        after = match.end()
+        if word in LIMIT_WORDS and not (word == "min" and self.after_number(before)):
+            self.i = after
+            return BigOp(word, limits=True, word=True)
+        if not self.natural:
+            if word in FUNCTIONS:
+                self.i = after
+                return Text(word, Cls.OP)
+            return None
+        follows = self.src[after : after + 1]
+        if word in ("sqrt", "cbrt"):
+            self.i = after
+            index = Row([Sym("3")]) if word == "cbrt" else None
+            if follows == "[":
+                self.i += 1
+                index = self.group("]")
+            return Sqrt(self.radicand(), index)
+        if word == "root" and (indexed := re.compile(r"(\d+)(?=\s*\()").match(self.src, after)):
+            self.i = indexed.end()
+            self.skip_spaces()
+            return Sqrt(self.radicand(), self.sub(indexed.group()))
+        if word in WRAPPERS or word == "abs":
+            save, self.i = self.i, after
+            self.skip_spaces()
+            body = self.round_group() if self.peek() == "(" else None
+            if body is not None:
+                if word == "abs":
+                    return Row([Sym("|", Cls.OPEN), *body.items, Sym("|", Cls.CLOSE)])
+                return Accent(WRAPPERS[word], body)
+            self.i = save
+        if (word in UNITS or word == "min") and self.after_number(before):
+            self.i = after
+            return Text(word)
+        if word in BIG_WORDS and (follows in ("_", "[", "^") or (word == "int" and follows == " ")):
+            self.i = after
+            symbol, limits, scale = BIG_OPERATORS[word]
+            return BigOp(symbol, limits=limits, scale=scale)
+        if word in BARE_FUNCTIONS:
+            self.i = after
+            base = _LOG_BASE.match(self.src, after) if word == "log" else None
+            if base:  # log2 8, log2(x), log2x — asosi 2
+                self.i = base.end()
+                return Scripts(Text(word, Cls.OP), Row([Sym(d) for d in base[1]]), auto=True)
+            return Text(word, Cls.OP)
+        if word in GREEK_WORDS:
+            self.i = after
+            return Sym(GREEK_WORDS[word])
+        # `sinx`, `lny` — funksiya va o'zgaruvchi qo'shib yozilgan.
+        if len(word) > 2 and word[:-1] in BARE_FUNCTIONS and word[-1] in "xyzt":
+            self.i = after - 1
+            return Text(word[:-1], Cls.OP)
+        return self.attached_index()
+
+    def attached_index(self) -> Node | None:
+        """`x1 = 2`, `A1B1` → x₁, A₁B₁. Shu formulada yolg'iz `x` ham bo'lsa, `x2` noaniq — yozilganidek qoladi."""
+        letter = self.src[self.i]
+        digits = _ATTACHED.match(self.src, self.i + 1)
+        if (
+            digits is None
+            or letter not in self.indexed
+            or self.src[max(0, self.i - 1) : self.i] in ("\\", "^", "_")
+        ):
+            return None
+        if digits[1][0] not in "01" and digits[1] != "11":
+            bare = re.search(
+                rf"(?<![A-Za-z]){letter}(?![A-Za-z0-9_])|(?<=\d){letter}(?![A-Za-z0-9_])", self.src
+            )
+            if bare:
+                self.warn(f"«{letter}{digits[1]}» noaniq: daraja bo'lsa {letter}^{digits[1]}, "
+                          f"indeks bo'lsa {letter}_{digits[1]} deb yozing")  # fmt: skip
+                return None
+        self.i = digits.end()
+        return Scripts(Sym(letter), Row([Sym(d) for d in digits[1]]), auto=True)
+
+    @staticmethod
+    def after_number(before: list[Node]) -> bool:
+        last = before[-1] if before else None
+        return isinstance(last, Sym) and last.ch.isdigit()
+
+    def radicand(self) -> Row:
+        """Ildiz ostidagi ifoda: `√(x+1)`, `√16`, `√x^2`, `√{...}`; qavs yozilmaydi — ustidagi chiziq yetadi."""
+        self.skip_spaces()
+        ch = self.peek()
+        if ch == "(":
+            body = self.round_group()
+            if body is not None:
+                return body
+        number = re.compile(r"\d+(?:[.,]\d+)?").match(self.src, self.i)
+        if number:
+            self.i = number.end()
+            return Row([Sym(d, char_class(d)) for d in number.group()])
+        if ch == "{" or not self.natural:
+            return self.arg()
+        node = None
+        while node is None and self.i < len(self.src):
+            node = self.atom([], False)
+        return Row([self.scripts(node)]) if node is not None else Row()
+
+    def typed_operator(self, before: list[Node], gap: bool) -> Node | None:
+        """Klaviaturada yig'ilgan amal: `>=`, `!=`, `->`, `+-`, `||`."""
+        rest = self.src[self.i : self.i + 3]
+        if rest.startswith("!=") and before and not gap:
+            return None  # 5!=120 — faktorial
+        if rest.startswith("||") and sum(isinstance(n, Sym) and n.ch == "|" for n in before) % 2:
+            return None  # |a||b| — ikkita modul
+        if rest.startswith("||"):
+            self.i += 2
+            if gap and (not self.peek() or self.peek().isspace()):
+                return Sym("∥", Cls.REL)
+            return Sym("‖", Cls.REL)
+        for typed, symbol in OPERATORS:
+            if rest.startswith(typed):
+                self.i += len(typed)
+                return Sym(symbol, char_class(symbol))
+        return None
 
     # ------------------------------------------------------------------ buyruqlar
 
@@ -262,8 +570,10 @@ class Parser:
                 return Space(SPACES[first])
             if first == "\\":
                 return None  # qator ko'chishi — oddiy formulada e'tiborsiz
-            if first in "{}":
-                return Sym(first, char_class(first))
+            if first in "()[]":
+                return None  # \\( ... \\), \\[ ... \\] — formula chegarasi
+            if first == "|":
+                return Sym("‖", Cls.REL)
             return Sym(first, char_class(first))
 
         name = self.read_name()
@@ -288,11 +598,40 @@ class Parser:
         if name == "end":
             self.raw_group()
             return None
+        if name in ("overset", "stackrel", "underset"):
+            mark, base = self.arg(), self.arg()
+            if name == "underset":
+                if len(base.items) == 1 and isinstance(base.items[0], BigOp):
+                    base.items[0].limits = True
+                    return Scripts(base.items[0], mark)
+                return Stack(base, under=mark)
+            if len(mark.items) == 1 and isinstance(mark.items[0], Sym) and mark.items[0].ch == "→":
+                return Accent("vec", base)
+            return Stack(base, over=mark)
+        if name in ("xrightarrow", "xleftarrow"):
+            self.skip_spaces()
+            under = None
+            if self.peek() == "[":
+                self.i += 1
+                under = self.group("]")
+            arrow = Sym("→" if name == "xrightarrow" else "←", Cls.REL)
+            return Stack(Row([arrow]), over=self.arg(), under=under, arrow=True, cls=Cls.REL)
+        if name == "substack":
+            body = self.raw_group() or ""  # yig'indi ostidagi ikki qatorli shart
+            return Array([[self.sub(line.strip())] for line in body.split("\\\\")], ["c"], kind="stack")
+        if name == "pmod":
+            return Row([Sym("(", Cls.OPEN), Text("mod", Cls.OP), *self.arg().items, Sym(")", Cls.CLOSE)])
+        if name == "bmod":
+            return Text("mod", Cls.OP)
         if name in _TEXT_COMMANDS or name == "operatorname":
             text = self.raw_group() or ""
             return Text(text, Cls.OP if name == "operatorname" else Cls.ORD)
         if name in _STYLE_COMMANDS:
-            return self.arg()
+            body = self.arg()
+            letter = body.items[0] if len(body.items) == 1 else None
+            if name == "mathbb" and isinstance(letter, Sym) and letter.ch in DOUBLE_STRUCK:
+                return Sym(DOUBLE_STRUCK[letter.ch])
+            return body
         if name in FUNCTIONS:
             return Text(name, Cls.OP)
         if name in LIMIT_WORDS:
@@ -303,9 +642,9 @@ class Parser:
         if name in SPACE_WORDS:
             return Space(SPACE_WORDS[name])
         if name in ("cdots", "dots", "dotsb", "dotsc", "dotsm"):
-            return Row([Sym("·"), Space(1 / 18), Sym("·"), Space(1 / 18), Sym("·")])
+            return Sym("⋯")
         if name == "ldots":
-            return Text("...")
+            return Sym("…")
         if name in ACCENTS:
             return Accent(name, self.arg())
         if name in ("SI", "qty", "si", "unit", "units"):
@@ -376,6 +715,11 @@ class Parser:
         if self.at_command("in"):
             self.i += 3
             return Sym("∉", Cls.REL)
+        for command, symbol in (("subset", "⊄"), ("equiv", "≢"), ("parallel", "∦"), ("exists", "∄")):
+            if self.at_command(command):
+                self.i += len(command) + 1
+                return Sym(symbol, char_class(symbol))
+        self.warn("\\not dan keyingi belgi tushunilmadi")
         return None
 
     # ------------------------------------------------------------------ muhitlar
@@ -416,7 +760,8 @@ class Parser:
         if env in ("array", "tabular"):
             align, vlines = parse_spec(spec)
             align = (align + ["c"] * columns)[:columns]
-            kind = "table" if env == "tabular" or vlines or hlines else "matrix"
+            # Faqat tik chiziqli `cc|c` — kengaytirilgan matritsa; gorizontal chizig'i ham bo'lsa — jadval.
+            kind = "table" if env == "tabular" or hlines else "matrix"
             return Array(rows, align, kind=kind, vlines=vlines, hlines=hlines)
         if env in ("cases", "system", "rcases"):
             left, right = ENV_FENCES[env]

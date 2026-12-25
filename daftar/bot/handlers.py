@@ -22,9 +22,13 @@ from daftar.bot.send import send_book, send_sides
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS
 from daftar.notebook import MAX_CHARS, SUBJECTS, Position, paper_for, write
+from daftar.notebook.cheatsheet import SHEETS, sheet_png
 from daftar.notebook.gallery import font_pages, gallery_png
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Store
+
+MAX_WARNINGS = 4
+"""Yozuvdan keyin ko'rsatiladigan eng ko'p ogohlantirish."""
 
 
 class Naming(StatesGroup):
@@ -52,7 +56,23 @@ async def start(message: Message, state: FSMContext) -> None:
 
 async def help_(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(ui.help_text(), reply_markup=ui.main_keyboard())
+    await message.answer(ui.help_text(), reply_markup=ui.help_keyboard())
+
+
+async def cb_guide(query: CallbackQuery, store: Store, bot: Bot) -> None:
+    """«Chatda shunday yozing — daftarda shunday chiqadi» rasmlari."""
+    await query.answer()
+    if query.message is None:
+        return
+    prefs = store.prefs(query.message.chat.id)
+    images = [await asyncio.to_thread(sheet_png, i, prefs.font, prefs.ink) for i in range(len(SHEETS))]
+    media = [
+        InputMediaPhoto(
+            media=BufferedInputFile(image, filename=f"matematika-{i + 1}.png"), caption=sheet.title
+        )
+        for i, (sheet, image) in enumerate(zip(SHEETS, images, strict=True))
+    ]
+    await bot.send_media_group(query.message.chat.id, media)  # type: ignore[arg-type]
 
 
 async def old_command(message: Message, state: FSMContext) -> None:
@@ -441,6 +461,11 @@ async def write_text(message: Message, store: Store, bot: Bot, state: FSMContext
     await send_sides(bot, chat, updated, result.changed, prefs)
     pages = ", ".join(str(i + 1) for i in result.changed)
     lines = [f"✅ «{updated.title}»: {pages}-bet — {updated.used}/{updated.capacity} bet band."]
+    if result.warnings:
+        shown = [f"• {warning}" for warning in result.warnings[:MAX_WARNINGS]]
+        if len(result.warnings) > len(shown):
+            shown.append(f"• yana {len(result.warnings) - len(shown)} ta")
+        lines += ["", "⚠️ Yozganingizdek chiqmagan joylar bor:", *shown, ""]
     if result.leftover:
         if result.full:
             lines.append(
@@ -476,6 +501,7 @@ def routers() -> list[Router]:
     menu.message.register(new_book, F.text == ui.L.new_book)
     menu.message.register(write_menu, F.text == ui.L.write)
     menu.message.register(settings_menu, F.text == ui.L.settings)
+    books.callback_query.register(cb_guide, ui.Guide.filter())
     books.callback_query.register(cb_list, ui.Book.filter(F.action == "list"))
     books.callback_query.register(cb_open, ui.Book.filter(F.action == "open"))
     books.callback_query.register(cb_write, ui.Book.filter(F.action == "write"))

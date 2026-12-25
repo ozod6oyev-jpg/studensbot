@@ -19,7 +19,7 @@ from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebo
 from daftar.engine.paper import Ruling, geometry, ruling
 from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
 from daftar.engine.style import PAGE_SIZES, Paper, PaperTones, format_for_paper
-from daftar.notebook.subjects import is_english
+from daftar.notebook.subjects import is_english, writes_math
 from daftar.photo import BookLook, Shot, Spread, book_look, photograph, sheet_look, shot_for
 from daftar.store import Notebook, Prefs, side_style
 
@@ -50,6 +50,7 @@ def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, pre
         wobble=base.wobble,
         math=base.math,
         drawing=base.drawing,
+        natural=writes_math(notebook.title),
         lone_names=not is_english(notebook.title),
         # Har betning tebranishi o'zgacha bo'lsin (bir xil urug' — bir xil "qo'l harakati").
         seed=(base.seed * 31 + idx) & 0x7FFFFFFF,

@@ -84,6 +84,8 @@ class Scripts(Node):
     base: Node
     sub: Row | None = None
     sup: Row | None = None
+    auto: bool = False
+    """Indeks `x1` dan olingan: ortidan `^2` kelsa, shu tugunga qo'shiladi."""
 
     @property
     def cls(self) -> Cls:  # type: ignore[override]
@@ -124,3 +126,14 @@ class Accent(Node):
 
     kind: str
     body: Row
+
+
+@dataclass
+class Stack(Node):
+    """Belgining ustida/ostida yozuv: \\overset, \\underset, \\xrightarrow (`arrow` — cho'ziladigan strelka)."""
+
+    base: Row
+    over: Row | None = None
+    under: Row | None = None
+    arrow: bool = False
+    cls: Cls = Cls.ORD
