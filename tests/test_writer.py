@@ -79,3 +79,17 @@ def test_empty_text_is_rejected(store: Store):
     nb = store.create_notebook(1, 12, Paper.LINED)
     changes, result = plan(nb, Prefs(), "  \n ")
     assert changes == [] and result.error
+
+
+def test_heading_table_and_shape_move_to_next_side_whole(store: Store):
+    block = "# Sarlavha\n| a | b |\n| 1 | 2 |\n[kub a=5]"
+    for filler in range(8, 20):
+        nb = store.create_notebook(1, 12, Paper.GRID)
+        write(store, nb, Prefs(), "\n".join(["qator"] * filler))
+        result = write(store, store.notebook(nb.id), Prefs(), block)  # type: ignore[arg-type]
+        sides = store.notebook(nb.id).sides  # type: ignore[union-attr]
+        joined = "\n".join(s.text for s in sides)
+        assert result.ok and not result.leftover
+        assert [line for line in joined.split("\n") if line and line != "qator"] == block.split("\n")
+        for side in sides:
+            assert side_image(store.notebook(nb.id), side.idx, Prefs()).total == 1  # type: ignore[arg-type]

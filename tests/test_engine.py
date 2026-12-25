@@ -64,7 +64,7 @@ def test_long_text_splits_into_pages_and_sides_alternate():
     assert result.pages[1].side == Side.VERSO
 
 
-def test_verso_margin_is_on_the_right():
+def test_red_margin_is_on_the_outer_edge():
     text = "\n" * 25 + "ikkinchi bet"
     result = render_notebook(text, NotebookStyle())
     recto, verso = result.pages[0].rgba(), result.pages[1].rgba()
@@ -75,8 +75,8 @@ def test_verso_margin_is_on_the_right():
         row = img[geo.height // 2, :, :3].astype(int)
         return int(np.argmin(np.abs(row - red).sum(axis=1)))
 
-    assert reddest_column(recto) < geo.width / 2
-    assert reddest_column(verso) > geo.width / 2
+    assert reddest_column(recto) > geo.width / 2
+    assert reddest_column(verso) < geo.width / 2
 
 
 def test_paragraph_indent_survives_line_start():

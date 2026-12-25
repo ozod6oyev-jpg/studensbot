@@ -161,7 +161,7 @@ def test_grid_fraction_bar_lies_on_grid_line():
     style = NotebookStyle(paper=Paper.GRID)
     ts, box = typeset(r"\frac{3}{4} + 1", style)
     (bar,) = [p for p in box.prims if isinstance(p, Rule)]
-    assert bar.y1 == pytest.approx(-ts.cell)
+    assert bar.y1 == pytest.approx(0)  # so'zlar yozilgan chiziqning o'zi
     assert box.width / ts.cell == pytest.approx(round(box.width / ts.cell))
 
 

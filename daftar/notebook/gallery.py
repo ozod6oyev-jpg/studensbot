@@ -14,7 +14,7 @@ _LABEL = 40
 _ROW = 84
 """Namuna qatori: asosiy chiziqdan 62 px yuqori va 22 px past."""
 _WIDTH = 900
-_LEFT = 86
+_LEFT = 25
 
 
 def font_pages() -> list[list[str]]:

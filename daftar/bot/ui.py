@@ -9,6 +9,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from daftar.engine.fonts import CATEGORIES, LIBRARY
 from daftar.engine.style import INKS, Paper
 from daftar.notebook.gallery import PAGE_SIZE, font_pages
+from daftar.photo import LIGHTS, WATERMARKS
 from daftar.store import SHEET_CHOICES, Notebook, Prefs
 
 # ---------------------------------------------------------------------------- pastki menyu
@@ -62,7 +63,8 @@ class Pos(CallbackData, prefix="pos"):
 
 class Set(CallbackData, prefix="set"):
     key: str
-    """menu | ink | font | font_page | size | gap | wobble | math | send | shuffle"""
+    """menu | ink | font | font_page | size | gap | wobble | math | send | shuffle |
+    view | light | mark | drawing"""
     value: str = ""
 
 
@@ -70,6 +72,8 @@ class Set(CallbackData, prefix="set"):
 
 PAPER_NAMES = {Paper.LINED: "Yo'l-yo'l", Paper.GRID: "Katak", Paper.PLAIN: "Toza (A4)"}
 PAPER_LONG = {Paper.LINED: "yo'l-yo'l daftar", Paper.GRID: "katak daftar", Paper.PLAIN: "toza (A4) varaq"}
+VIEWS = {"photo": "daftar surati", "scan": "toza varaq"}
+DRAWINGS = {"pencil": "qalamda", "pen": "ruchkada"}
 SIZES = (26, 30, 34, 38, 42, 46, 52)
 WOBBLES = (("Tekis", 0.25), ("O'rtacha", 0.55), ("Jonli", 0.85))
 GAPS = (("Zich", 1.45), ("O'rtacha", 1.65), ("Keng", 1.9))
@@ -111,7 +115,9 @@ def help_text() -> str:
             "ℹ️ Qo'llanma",
             "",
             "Matn yuborasiz — u faol daftarning oxirgi yozuvi tagidan davom etadi. Bet to'lsa,",
-            "keyingi betga o'tadi: old tomonda qizil chegara chapda, orqa tomonda — o'ngda.",
+            "keyingi betga o'tadi. Har bet ochiq daftar surati bo'lib keladi; har daftarning",
+            "qog'ozi va muqovasi, har suratning burchagi va yorug'ligi o'zgacha.",
+            "Sarlavha o'rtada: qator boshiga # qo'ying (# 1-laboratoriya ishi).",
             "Xat boshi uchun qator boshiga Tab (yoki 4 ta bo'shliq o'rniga Tab) qo'ying.",
             "",
             "Matematika va fizika (LaTeX):",
@@ -119,10 +125,22 @@ def help_text() -> str:
             "• limit: \\lim_{x \\to 0} • integral: \\int_0^1 x\\,dx • yig'indi: \\sum_{i=1}^{n}",
             "• matritsa: \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix} (vmatrix — determinant)",
             "• sistema: \\begin{cases} x+y=5 \\\\ x-y=1 \\end{cases} • birikma: \\binom{n}{k}",
-            "• jadval: \\begin{tabular}{|c|c|} \\hline a & b \\\\ \\hline \\end{tabular}",
             "• vektor: \\vec{F} • kesma: \\overline{AB} • funksiyalar: \\sin \\cos \\tg \\log_2 \\ln",
             "• birlik: \\SI{9,8}{m/s^2} • yunon harflari: \\alpha \\beta \\pi \\Delta",
             "• formulani aniq belgilash uchun: $...$",
+            "",
+            "Jadval — har qatori alohida qatorda:",
+            "| № | Yo'l, m | Vaqt, s |",
+            "| 1 | 0,2 | 0,61 |",
+            "",
+            "Shakllar — alohida qatorda, kvadrat qavsda:",
+            "• [uchburchak ABC AB=3 BC=5 AC=4] • [uchburchak ABC A=50 C=60 h=h]",
+            "• [kvadrat a=5] • [to'rtburchak a=8 b=5] • [romb a=5 d=1] • [trapetsiya h=4]",
+            "• [aylana O r=5] • [burchak ABC B=40] • [kesma AB AB=7] • [ko'pburchak n=6]",
+            "• [kub a=5] • [parallelepiped a=7 b=2 c=4] • [piramida h=6] • [konus r=3 h=5]",
+            "• [silindr r=3 h=8] • [shar r=4] • [grafik y=x^2-2 x=-3..3]",
+            "• [grafik nuqtalar (0,0) (1,1) (2,4) o'qlar=t,S]",
+            "Qalamda yozish: \\qalam{matn}. Shakl va jadval ham qalamda (sozlamada o'zgaradi).",
             "",
             "Katak daftarda raqamlar kataklarga, kasr chizig'i katak chizig'iga tushadi.",
         ]
@@ -141,7 +159,9 @@ def settings_text(prefs: Prefs) -> str:
             f"• O'lcham: {prefs.font_size:g}px • Qator oralig'i: {prefs.line_gap:g}px",
             f"• Qo'l tebranishi: {nearest(WOBBLES, prefs.wobble)}",
             f"• Matematika: {'yoniq' if prefs.math else 'o`chiq'} • Yuborish: "
-            + ("PNG fayl" if prefs.send_as == "file" else "rasm"),
+            + ("fayl" if prefs.send_as == "file" else "rasm"),
+            f"• Ko'rinish: {VIEWS[prefs.view]} • Yorug'lik: {LIGHTS[prefs.light]}",
+            f"• Suv belgisi: {WATERMARKS[prefs.watermark]} • Shakl va jadval: {DRAWINGS[prefs.drawing]}",
         ]
     ).replace("`", "'")
 
@@ -271,9 +291,19 @@ def settings_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
         callback_data=Set(key="math", value="off" if prefs.math else "on"),
     )
     kb.button(
-        text=f"🖼 Yuborish: {'PNG fayl' if prefs.send_as == 'file' else 'rasm'}",
+        text=f"🖼 Yuborish: {'fayl' if prefs.send_as == 'file' else 'rasm'}",
         callback_data=Set(key="send", value="photo" if prefs.send_as == "file" else "file"),
     )
+    kb.button(
+        text=f"📷 Ko'rinish: {VIEWS[prefs.view]}",
+        callback_data=Set(key="view", value="scan" if prefs.view == "photo" else "photo"),
+    )
+    kb.button(
+        text=f"✏️ Shakllar: {DRAWINGS[prefs.drawing]}",
+        callback_data=Set(key="drawing", value="pen" if prefs.drawing == "pencil" else "pencil"),
+    )
+    kb.button(text="💡 Yorug'lik", callback_data=Set(key="menu", value="light"))
+    kb.button(text="📱 Suv belgisi", callback_data=Set(key="menu", value="mark"))
     kb.button(text="🎲 Boshqacha yozsin", callback_data=Set(key="shuffle"))
     kb.adjust(2)
     return kb.as_markup()
@@ -326,6 +356,24 @@ def wobble_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
+def _choice_keyboard(key: str, options: dict[str, str], current: str, columns: int) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for value, name in options.items():
+        kb.button(text=mark(name, value == current), callback_data=Set(key=key, value=value))
+    _back(kb)
+    full, rest = divmod(len(options), columns)
+    kb.adjust(*[columns] * full, *([rest] if rest else []), 1)
+    return kb.as_markup()
+
+
+def light_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
+    return _choice_keyboard("light", LIGHTS, prefs.light, 3)
+
+
+def watermark_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
+    return _choice_keyboard("mark", WATERMARKS, prefs.watermark, 2)
+
+
 def font_keyboard(prefs: Prefs, page: int) -> InlineKeyboardMarkup:
     pages = font_pages()
     kb = InlineKeyboardBuilder()
@@ -350,10 +398,14 @@ SUBMENU_TEXT = {
     "size": "🔠 Harf o'lchamini tanlang (px):",
     "gap": "📏 Qatorlar oralig'ini tanlang:",
     "wobble": "〰️ Qo'l tebranishi — yozuv qanchalik «jonli» bo'lsin:",
+    "light": "💡 Surat qachon olingandek bo'lsin? Avto — daftar va kunga qarab o'zi tanlaydi:",
+    "mark": "📱 Surat pastidagi telefon yozuvi. Avto — ba'zi daftarda bo'ladi, ba'zisida yo'q:",
 }
 SUBMENU_KEYBOARD = {
     "ink": ink_keyboard,
     "size": size_keyboard,
     "gap": gap_keyboard,
     "wobble": wobble_keyboard,
+    "light": light_keyboard,
+    "mark": watermark_keyboard,
 }

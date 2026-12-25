@@ -53,6 +53,8 @@ class Rule:
     x2: float
     y2: float
     width: float
+    drawing: bool = False
+    """Chizma chizig'i (jadval, shakl) — formula chizig'idan farqli, qalamda chiziladi."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class Curve:
     points: tuple[tuple[float, float], ...]
     width: float
     smooth: bool = False
+    drawing: bool = False
 
 
 Prim = Glyph | Rule | Curve
@@ -69,8 +72,8 @@ def _moved(prim: Prim, dx: float, dy: float) -> Prim:
     if isinstance(prim, Glyph):
         return Glyph(prim.text, prim.x + dx, prim.y + dy, prim.size)
     if isinstance(prim, Rule):
-        return Rule(prim.x1 + dx, prim.y1 + dy, prim.x2 + dx, prim.y2 + dy, prim.width)
-    return Curve(tuple((x + dx, y + dy) for x, y in prim.points), prim.width, prim.smooth)
+        return Rule(prim.x1 + dx, prim.y1 + dy, prim.x2 + dx, prim.y2 + dy, prim.width, prim.drawing)
+    return Curve(tuple((x + dx, y + dy) for x, y in prim.points), prim.width, prim.smooth, prim.drawing)
 
 
 @dataclass
@@ -89,6 +92,19 @@ class Box:
     def add(self, other: Box, dx: float = 0.0, dy: float = 0.0) -> None:
         self.prims.extend(_moved(p, dx, dy) for p in other.prims)
         self.tall = self.tall or other.tall
+
+    def scaled(self, k: float) -> Box:
+        """Hamma o'lchami `k` barobar (varaqqa sig'magan formula va jadval uchun)."""
+        prims: list[Prim] = []
+        for p in self.prims:
+            if isinstance(p, Glyph):
+                prims.append(Glyph(p.text, p.x * k, p.y * k, p.size * k))
+            elif isinstance(p, Rule):
+                prims.append(Rule(p.x1 * k, p.y1 * k, p.x2 * k, p.y2 * k, p.width, p.drawing))
+            else:
+                points = tuple((x * k, y * k) for x, y in p.points)
+                prims.append(Curve(points, p.width, p.smooth, p.drawing))
+        return Box(self.width * k, self.height * k, self.depth * k, prims, self.tall, self.single)
 
     def shift(self, dy: float) -> None:
         """Qutini vertikal suradi (manfiy — yuqoriga)."""
@@ -233,9 +249,9 @@ class Typesetter:
         grid = self.cell > 0
         box = self.row(row, Context(self.S, grid=grid))
         if grid and box.tall:
-            # Katak daftar: kasr chizig'i (o'q) qatorning o'rta katak chizig'iga tushadi —
-            # surat ustki katakda, maxraj ostki katakda, butun sonlar chiziq ustida markazda.
-            box.shift(-(self.cell - self.axis(self.S)))
+            # Katak daftar: kasr chizig'i (o'q) matn yozilgan katak chizig'iga tushadi — surat
+            # ustki katakda, maxraj ostki katakda; formula qatordagi so'zlar bilan bir balandlikda.
+            box.shift(self.axis(self.S))
         return box
 
     # -- tugunlar
@@ -699,10 +715,10 @@ class Typesetter:
         line = self.rule * 0.9
         for r in sorted(hlines):
             y = edges_y[min(r, n_rows)]
-            out.prims.append(Rule(0.0, y, width, y, line))
+            out.prims.append(Rule(0.0, y, width, y, line, drawing=True))
         for c in sorted(node.vlines):
             xv = edges_x[min(c, n_cols)]
-            out.prims.append(Rule(xv, edges_y[0], xv, edges_y[-1], line))
+            out.prims.append(Rule(xv, edges_y[0], xv, edges_y[-1], line, drawing=True))
         out.width = width + 0.1 * size
         out.height = -edges_y[0]
         out.depth = edges_y[-1]

@@ -21,9 +21,9 @@ class Paper(StrEnum):
 
 class Side(StrEnum):
     RECTO = "recto"
-    """Old tomon — qizil chegara chapda."""
+    """Old tomon — ochiq daftarda o'ng bet, qizil chegara o'ngda (tashqi chetda)."""
     VERSO = "verso"
-    """Orqa tomon — qizil chegara o'ngda."""
+    """Orqa tomon — ochiq daftarda chap bet, qizil chegara chapda (tashqi chetda)."""
 
 
 class PageFormat(StrEnum):
@@ -100,6 +100,18 @@ class PersonalStyle:
 
 
 @dataclass(frozen=True)
+class PaperTones:
+    """Qog'oz va chiziqlar rangi — har daftarda o'zgacha bo'lishi mumkin."""
+
+    paper: tuple[int, int, int] = (255, 255, 255)
+    rule: tuple[int, int, int] = (152, 170, 200)
+    grid: tuple[int, int, int] = (156, 180, 204)
+    margin: tuple[int, int, int] = (214, 85, 106)
+    strength: float = 1.0
+    """Chiziqlar quyuqligi ko'paytiruvchisi."""
+
+
+@dataclass(frozen=True)
 class NotebookStyle:
     paper: Paper = Paper.LINED
     ink: str = "blue"
@@ -115,6 +127,9 @@ class NotebookStyle:
     page_format: PageFormat = PageFormat.NOTEBOOK
     start_side: Side = Side.RECTO
     personal: PersonalStyle | None = field(default=None)
+    drawing: str = "pencil"
+    """Jadval va shakllar: pencil — oddiy qalamda, pen — yozuv ruchkasida."""
+    tones: PaperTones = PaperTones()
 
     def with_(self, **changes: object) -> NotebookStyle:
         return replace(self, **changes)  # type: ignore[arg-type]

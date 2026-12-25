@@ -1,20 +1,33 @@
-"""Daftar betlarini chizish: bitta bet (rasm) va butun daftar (PDF).
+"""Daftar betlarini chizish: bitta bet (surat yoki toza varaq) va butun daftar (PDF).
 
-Har bet o'zi yozilgan paytdagi uslub bilan chiziladi; qog'oz turi daftarniki,
-chegara tomoni bet raqamidan (juft — chapda, toq — o'ngda).
+Har bet o'zi yozilgan paytdagi uslub bilan chiziladi; qog'oz turi va ko'rinishi daftarniki.
+Haqiqiy daftardagidek juft indeksli bet (1-, 3-, …) — o'ngda, toq indekslisi (2-, 4-, …) — chapda.
 """
 
 from __future__ import annotations
 
+import os
+from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from typing import Any
 
+import skia
+
 from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebook
-from daftar.engine.render import render_pdf_parts
-from daftar.engine.style import format_for_paper
+from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
+from daftar.engine.style import PAGE_SIZES, Paper, format_for_paper
+from daftar.photo import Shot, Spread, book_look, photograph, shot_for
 from daftar.store import Notebook, Prefs, side_style
 
 SCALE = 1.5
-"""Yuboriladigan rasm aniqligi (daftar beti 1506×1816 px)."""
+"""Toza varaq rasmining aniqligi (daftar beti 1506×1816 px)."""
+PHOTO_SCALE = 2.0
+"""Suratdagi bet aniqligi: egilib qayta o'lchanadi, shuning uchun zaxira bilan chiziladi."""
+PHOTO_SIDE = 1800
+"""Suratning uzun tomoni (px)."""
+PDF_LIMIT = 45 * 1024 * 1024
+"""Telegram bot 50 MB gacha fayl yubora oladi."""
 
 
 def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, prefs: Prefs) -> NotebookStyle:
@@ -31,6 +44,7 @@ def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, pre
         margin_left=base.margin_left,
         wobble=base.wobble,
         math=base.math,
+        drawing=base.drawing,
         # Har betning tebranishi o'zgacha bo'lsin (bir xil urug' — bir xil "qo'l harakati").
         seed=(base.seed * 31 + idx) & 0x7FFFFFFF,
     )
@@ -42,12 +56,87 @@ def render_side(notebook: Notebook, idx: int, prefs: Prefs, scale: float = SCALE
 
 
 def side_image(notebook: Notebook, idx: int, prefs: Prefs) -> Page:
-    """Betning rasmi (yozuvchi betni sig'adigan qilib bo'lgani uchun doim bitta varaq)."""
+    """Betning tekis rasmi (yozuvchi betni sig'adigan qilib bo'lgani uchun doim bitta varaq)."""
     return render_side(notebook, idx, prefs).pages[0]
 
 
+# ---------------------------------------------------------------------------- surat
+
+
+def shot_of(notebook: Notebook, idx: int, prefs: Prefs) -> Shot:
+    side = notebook.sides[idx]
+    day = int((side.created_at + 5 * 3600) // 86400)  # Toshkent vaqti bilan yozilgan kun
+    return shot_for(notebook.id, idx, side.text, day, prefs.light, prefs.watermark)
+
+
+def _spread_page(notebook: Notebook, idx: int, prefs: Prefs) -> skia.Image | None:
+    """Ochiq daftardagi bitta bet: yozilmagani — bo'sh varaq, varaq bo'lmasa — None (muqova)."""
+    if not 0 <= idx < notebook.capacity:
+        return None
+    side = notebook.sides[idx] if idx < len(notebook.sides) else None
+    # Yozilmagan betning chiziqlari shu daftarning oxirgi yozilgan betidagidek.
+    snapshot = side.style if side else notebook.sides[-1].style if notebook.sides else None
+    style = style_for(notebook, idx, snapshot, prefs).with_(tones=book_look(notebook.id).tones)
+    return render_side_image(side.text if side else "", style, PHOTO_SCALE)
+
+
+def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOTO_SIDE) -> skia.Image:
+    """Shu bet ochiq turgan daftarning surati."""
+    look, shot = book_look(notebook.id), shot_of(notebook, idx, prefs)
+    size = PAGE_SIZES[format_for_paper(notebook.paper)]
+    if notebook.paper == Paper.PLAIN:
+        spread = Spread(None, _spread_page(notebook, idx, prefs), "right", size, loose=True)
+        return photograph(spread, look, shot, long_side)
+    left = idx if idx % 2 else idx - 1
+    turned = (left + 1) // 2
+    spread = Spread(
+        left=_spread_page(notebook, left, prefs),
+        right=_spread_page(notebook, left + 1, prefs),
+        focus="left" if idx % 2 else "right",
+        page_size=size,
+        sheets_left=turned,
+        sheets_right=notebook.sheets - turned,
+    )
+    return photograph(spread, look, shot, long_side)
+
+
+def side_jpeg(
+    notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOTO_SIDE, quality: int = 90
+) -> bytes:
+    image = side_photo(notebook, idx, prefs, long_side)
+    return bytes(image.encodeToData(skia.EncodedImageFormat.kJPEG, quality))
+
+
+def side_file(notebook: Notebook, idx: int, prefs: Prefs) -> tuple[bytes, str]:
+    """Yuboriladigan rasm va fayl kengaytmasi."""
+    if prefs.view == "photo":
+        return side_jpeg(notebook, idx, prefs, quality=95 if prefs.send_as == "file" else 90), "jpg"
+    page = side_image(notebook, idx, prefs)
+    return (page.png(), "png") if prefs.send_as == "file" else (page.jpeg(90), "jpg")
+
+
+def _parallel[T](job: Callable[..., T], calls: list[tuple]) -> list[T]:
+    """Ko'p surat — bir necha jarayonda (chizish bitta yadroni to'liq band qiladi)."""
+    workers = min(4, os.cpu_count() or 1, len(calls))
+    if len(calls) < 4 or workers < 2:
+        return [job(*call) for call in calls]
+    with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+        return list(pool.map(job, *zip(*calls, strict=True)))
+
+
+def side_files(notebook: Notebook, indices: list[int], prefs: Prefs) -> list[tuple[bytes, str]]:
+    return _parallel(side_file, [(notebook, idx, prefs) for idx in indices])
+
+
 def book_pdf(notebook: Notebook, prefs: Prefs) -> bytes:
-    """Butun daftar — vektor PDF, har bet o'z uslubida."""
+    """Butun daftar. Surat ko'rinishida — har bet bitta surat, toza varaqda — vektor PDF."""
+    if prefs.view == "photo" and notebook.sides:
+        count = len(notebook.sides)
+        long_side, quality = (1500, 86) if count <= 60 else (1300, 78)
+        images = _parallel(side_jpeg, [(notebook, i, prefs, long_side, quality) for i in range(count)])
+        if sum(map(len, images)) > PDF_LIMIT:
+            images = _parallel(side_jpeg, [(notebook, i, prefs, 1000, 68) for i in range(count)])
+        return images_pdf(images, title=notebook.title)
     parts = [(side.text, style_for(notebook, side.idx, side.style, prefs)) for side in notebook.sides]
     return render_pdf_parts(parts, title=notebook.title)
 

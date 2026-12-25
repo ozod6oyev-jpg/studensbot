@@ -14,13 +14,15 @@ qog'oz chizig'i esa siyoh ostidan tabiiy ko'rinadi.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import skia
 
 from daftar.engine.fonts import Font
 from daftar.engine.rng import Rng
-from daftar.engine.style import NotebookStyle
+from daftar.engine.style import INKS, NotebookStyle
 from daftar.engine.symbols import SYMBOLS, Stroke
 
 CONNECTED_CATEGORIES = frozenset({"kursiv", "ozbek"})
@@ -55,12 +57,39 @@ class Pen:
         self.wobble = style.wobble
         self.jitter = style.wobble * style.font_size * 0.032
         self._ink = style.ink_rgb
+        self._in_pencil = False
         self._line_offset = 0.0
         self._line_slope = 0.0
         self._wave_amp = 0.0
         self._wave_len = 400.0
         self._wave_phase = 0.0
         self._paints: dict[tuple[int, int], skia.Paint] = {}
+
+    # ------------------------------------------------------------------ asbob
+
+    @contextmanager
+    def pencil(self, always: bool = False) -> Iterator[None]:
+        """Shu blok ichida oddiy qalam ishlatiladi (`always` bo'lmasa — uslub ruxsat bergandagina)."""
+        if self._in_pencil or (not always and self.style.drawing != "pencil"):
+            yield
+            return
+        saved = self._ink, self._paints
+        self._ink, self._paints, self._in_pencil = INKS["graphite"].rgb, {}, True
+        try:
+            yield
+        finally:
+            self._ink, self._paints = saved
+            self._in_pencil = False
+
+    def _draw_stroke(self, path: skia.Path, width: float, strength: float) -> None:
+        """Bitta harakat. Qalam izi yumshoq: och keng iz ustidan ingichka quyuq iz."""
+        if self._in_pencil:
+            self.canvas.drawPath(path, self._stroke_paint(width * 1.15, strength * 0.5))
+            ghost = skia.Path(path)
+            ghost.offset(self.rng.signed() * 0.35, self.rng.signed() * 0.35)
+            self.canvas.drawPath(ghost, self._stroke_paint(width * 0.6, strength * 0.82))
+            return
+        self.canvas.drawPath(path, self._stroke_paint(width, strength))
 
     # ------------------------------------------------------------------ qator
 
@@ -252,9 +281,7 @@ class Pen:
         path.moveTo(x1, y1)
         path.quadTo((x1 + x2) / 2 + nx * bend, (y1 + y2) / 2 + ny * bend, x2, y2)
         self._place(path, (x1 + x2) / 2, y1 if baseline is None else baseline, frame)
-        self.canvas.drawPath(
-            path, self._stroke_paint(thickness, strength * (1 - self.rng.next() * self.wobble * 0.1))
-        )
+        self._draw_stroke(path, thickness, strength * (1 - self.rng.next() * self.wobble * 0.1))
 
     def curve(
         self,
@@ -286,7 +313,7 @@ class Pen:
         anchor = sum(x for x, _ in pts) / len(pts)
         ref = max(y for _, y in pts) if baseline is None else baseline
         self._place(path, anchor, ref, frame)
-        self.canvas.drawPath(path, self._stroke_paint(width, strength * (1 - rng.next() * self.wobble * 0.1)))
+        self._draw_stroke(path, width, strength * (1 - rng.next() * self.wobble * 0.1))
 
     def begin_formula(self, x: float, width: float, baseline: float, size: float) -> WordFrame:
         """Formula butunicha bitta "so'z" kabi tebranadi (burilish juda kichik — formula uzun bo'lishi mumkin)."""

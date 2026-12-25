@@ -9,13 +9,16 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from daftar.engine.fonts import Font, greek_font, is_greek
 from daftar.engine.ink import CONNECTED_CATEGORIES, Pen, WordFrame
-from daftar.engine.math import Curve, Glyph, Rule, Typesetter, math_spans, parse
+from daftar.engine.math import Box, Curve, Glyph, Rule, Typesetter, is_math, math_spans, parse
+from daftar.engine.math.nodes import Array, Row, Sym
 from daftar.engine.paper import Geometry, geometry
+from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.style import NotebookStyle, Paper
 from daftar.engine.symbols import SYMBOLS
 
@@ -35,6 +38,13 @@ ALIASES = {
     " ": " ",
 }
 """Shriftda bo'lmasa, ma'nosi bir xil belgi bilan almashtiriladi."""
+
+
+SHRINK_BEFORE_BREAK = 0.78
+"""Uzun formula shu nisbatgacha kichraytiriladi, undan uzuni qatorlarga bo'linadi."""
+BREAK_BEFORE = frozenset("=≈<>≤≥≠+-−±")
+PENCIL = re.compile(r"\\qalam\{([^{}\n]*)\}")
+r"""`\qalam{matn}` — shu so'zlar oddiy qalamda yoziladi."""
 
 
 class Kind(Enum):
@@ -236,11 +246,82 @@ class Builder:
             )
         return self._typesetter
 
-    def math(self, src: str) -> Atom | None:
-        """Formula atomi: LaTeX → TeX qoidalari bilan joylash → qo'lyozma bilan chizish."""
+    @property
+    def max_width(self) -> float:
+        width = geometry(self.style).text_width
+        return math.floor(width / self.cell) * self.cell if self.cell > 0 else width
+
+    def fitted(self, box: Box) -> Box:
+        """Qatorga sig'maydigan qutini kichraytiradi."""
+        return box.scaled(self.max_width / box.width) if box.width > self.max_width else box
+
+    def math(self, src: str) -> list[Atom]:
+        """Formula atomlari: LaTeX → TeX qoidalari bilan joylash → qo'lyozma bilan chizish.
+
+        Odatda bitta atom. Qatorga sig'masa — ozgina kichraytiriladi, juda uzuni esa
+        `=`, `+` kabi belgilar oldidan keyingi qatorga bo'linadi.
+        """
+        row = parse(src, self.warnings)
+        box = self.typesetter.formula(row)
+        if len(row.items) == 1 and isinstance(row.items[0], Array) and row.items[0].kind == "table":
+            return [self.block(box)] if box.prims else []
+        if box.width <= self.max_width / SHRINK_BEFORE_BREAK:
+            boxes = [box]
+        else:
+            boxes = [self.typesetter.formula(part) for part in self._break(row)]
+        return [self.box_atom(self.fitted(b)) for b in boxes if b.prims]
+
+    def _break(self, row: Row) -> list[Row]:
+        pieces: list[list] = [[]]
+        for item in row.items:
+            if isinstance(item, Sym) and item.ch in BREAK_BEFORE and pieces[-1]:
+                pieces.append([])
+            pieces[-1].append(item)
+        limit = self.max_width / SHRINK_BEFORE_BREAK
+        rows: list[Row] = []
+        for piece in pieces:
+            joined = Row([*rows[-1].items, *piece]) if rows else None
+            if joined is not None and self.typesetter.formula(joined).width <= limit:
+                rows[-1] = joined
+            else:
+                rows.append(Row(piece))
+        return rows
+
+    def block(self, box: Box) -> Atom:
+        """Jadval yoki shakl: pastga emas, yuqoriga o'sadi — bet pastidan chiqib ketmaydi."""
+        box = self.fitted(box)
+        gap = self.style.line_gap
+        drop = max(0, math.ceil((box.depth - 0.35 * gap) / gap)) * gap
+        if drop:
+            box.shift(-drop)
+        room = (geometry(self.style).lines_per_page - 1) * gap
+        if box.height > room:
+            box = box.scaled(room / box.height)
+        return self.box_atom(box)
+
+    def table(self, rows: list[list[str]]) -> Atom | None:
+        """`| a | b |` qatorlaridan chiziqli jadval; katakda oddiy matn ham, formula ham bo'ladi."""
+        columns = max(len(row) for row in rows)
+        body = " ".join(
+            "\\hline " + " & ".join(_cell_source(c) for c in row + [""] * (columns - len(row))) + r" \\"
+            for row in rows
+        )
+        src = r"\begin{tabular}{" + "|c" * columns + "|}" + body + r" \hline \end{tabular}"
         box = self.typesetter.formula(parse(src, self.warnings))
-        if not box.prims:
+        return self.block(box) if box.prims else None
+
+    def shape(self, line: str) -> Atom | None:
+        spec = parse_shape(line)
+        if spec is None:
             return None
+        try:
+            box = draw_shape(spec, self, self.size, self.cell or self.style.line_gap / 2)
+        except (ValueError, SyntaxError, ArithmeticError, RecursionError):
+            self.warnings[f'Shakl tushunarsiz: "{line.strip()}"'] = None
+            return None
+        return self.block(box) if box.prims else None
+
+    def box_atom(self, box: Box) -> Atom:
         size = self.size
         prims = box.prims
         width = box.width
@@ -251,13 +332,15 @@ class Builder:
                 if isinstance(prim, Glyph):
                     self.draw_text(pen, prim.text, x + prim.x, baseline + prim.y, prim.size, frame)
                 elif isinstance(prim, Rule):
-                    pen.line(
-                        x + prim.x1, baseline + prim.y1, x + prim.x2, baseline + prim.y2, prim.width,
-                        frame=frame, baseline=baseline,
-                    )  # fmt: skip
+                    with pen.pencil() if prim.drawing else nullcontext():
+                        pen.line(
+                            x + prim.x1, baseline + prim.y1, x + prim.x2, baseline + prim.y2, prim.width,
+                            frame=frame, baseline=baseline,
+                        )  # fmt: skip
                 elif isinstance(prim, Curve):
                     points = [(x + px, baseline + py) for px, py in prim.points]
-                    pen.curve(points, prim.width, frame, prim.smooth, baseline)
+                    with pen.pencil() if prim.drawing else nullcontext():
+                        pen.curve(points, prim.width, frame, prim.smooth, baseline)
 
         return Atom(Kind.MATH, width, box.height, box.depth, draw)
 
@@ -423,8 +506,7 @@ def build_atoms(paragraph: str, builder: Builder, offset: int = 0) -> list[Atom]
         if i in spans:
             end, src = spans[i]
             flush()
-            atom = builder.math(src)
-            if atom is not None:
+            for atom in builder.math(src):
                 atom.start = offset + i
                 atoms.append(atom)
             last_word = src
@@ -522,6 +604,45 @@ class Spacer:
         self._last_descent = descent
 
 
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_TABLE_RULE = re.compile(r"^[\s|:\-]+$")
+
+
+def _cell_source(cell: str) -> str:
+    cell = cell.strip()
+    if not cell or is_math(cell):
+        return cell.strip("$")
+    return r"\text{" + re.sub(r"[{}\\&$%#]", "", cell) + "}"
+
+
+def _pencil_atom(atom: Atom) -> Atom:
+    draw = atom.draw
+
+    def with_pencil(pen: Pen, x: float, baseline: float) -> None:
+        with pen.pencil(always=True):
+            draw(pen, x, baseline)
+
+    return replace(atom, draw=with_pencil)
+
+
+def paragraph_atoms(paragraph: str, builder: Builder, start: int) -> list[Atom]:
+    r"""Paragraf atomlari; `\qalam{...}` ichidagisi qalamda yoziladi."""
+    atoms: list[Atom] = []
+    position = 0
+    for match in PENCIL.finditer(paragraph):
+        atoms += build_atoms(paragraph[position : match.start()], builder, start + position)
+        if atoms and paragraph[match.start() - 1] == " " and atoms[-1].kind != Kind.SPACE:
+            atoms.append(builder.space())
+        inner = [_pencil_atom(a) for a in build_atoms(match.group(1), builder, start + match.start(1))]
+        for atom in inner:
+            atom.start = start + match.start()  # bet chegarasi buyruq ichidan o'tmasin
+        atoms += inner
+        position = match.end()
+        if paragraph[position : position + 1] == " ":
+            atoms.append(replace(builder.space(), start=start + position))
+    return atoms + build_atoms(paragraph[position:], builder, start + position)
+
+
 def normalize(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "").replace("\u00a0", " ")
 
@@ -534,12 +655,41 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
 
     source = normalize(text)
     offset = 0
+    table: list[tuple[int, list[str]]] = []
+
+    def flush_table() -> None:
+        # Uzun jadval betga sig'adigan bo'laklarga bo'linadi.
+        chunk = max(2, geo.lines_per_page - 3)
+        for i in range(0, len(table), chunk):
+            part = table[i : i + chunk]
+            atom = builder.table([row for _, row in part])
+            if atom is not None:
+                atom.start = part[0][0]
+                spacer.add(Line([(0.0, atom)]))
+        table.clear()
+
     for paragraph in source.split("\n"):
         start, offset = offset, offset + len(paragraph) + 1
+        if style.math and _TABLE_ROW.match(paragraph):
+            if not _TABLE_RULE.match(paragraph):
+                table.append((start, paragraph.strip()[1:-1].split("|")))
+            continue
+        flush_table()
+        shape = builder.shape(paragraph) if style.math else None
+        if shape is not None:
+            shape.start = start
+            spacer.add(Line([(0.0, shape)]))
+            continue
         if not paragraph.strip():
             spacer.add(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
             continue
-        atoms = build_atoms(paragraph, builder, start)
+        heading = paragraph.startswith("# ")
+        if heading:
+            atoms = paragraph_atoms(paragraph[2:].strip(), builder, start + 2)
+            if atoms:
+                atoms[0].start = start  # `#` belgisi sarlavha bilan birga ko'chadi
+        else:
+            atoms = paragraph_atoms(paragraph, builder, start)
         if builder.cell > 0:
             atoms = snap_to_cells(atoms, builder.cell)
         lines = wrap(atoms, geo.text_width, builder.cell)
@@ -547,7 +697,14 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
             spacer.add(Line([]))
             continue
         for line in lines:
+            if heading:
+                last_x, last = line.atoms[-1]
+                shift = max(0.0, (geo.text_width - last_x - last.width) / 2)
+                if builder.cell > 0:
+                    shift = round(shift / builder.cell) * builder.cell
+                line.atoms = [(x + shift, atom) for x, atom in line.atoms]
             spacer.add(line)
+    flush_table()
 
     per_page = geo.lines_per_page
     pages = [all_lines[i : i + per_page] for i in range(0, len(all_lines), per_page)] or [[]]

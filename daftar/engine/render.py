@@ -88,6 +88,35 @@ def render_notebook(text: str, style: NotebookStyle | None = None, scale: float 
     return RenderResult(pages, warnings, layout)
 
 
+def render_side_image(text: str, style: NotebookStyle, scale: float = 1.0) -> skia.Image:
+    """Faqat birinchi varaq (daftar suratidagi bet uchun)."""
+    layout, _ = layout_for(text, style)
+    geo = layout.geometry
+    surface = skia.Surface(round(geo.width * scale), round(geo.height * scale))
+    canvas = surface.getCanvas()
+    canvas.scale(scale, scale)
+    draw_page(canvas, layout, layout.pages[0], 0, style)
+    return surface.makeImageSnapshot()
+
+
+def images_pdf(images: list[bytes], title: str = "") -> bytes:
+    """JPEG suratlardan PDF: har surat — bitta bet, kengligi A4 (595 pt)."""
+    stream = skia.DynamicMemoryWStream()
+    metadata = skia.PDF.Metadata()
+    if title:
+        metadata.fTitle = title
+    metadata.fCreator = "Daftar"
+    document = skia.PDF.MakeDocument(stream, metadata)
+    for data in images:
+        image = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        width, height = 595.0, 595.0 * image.height() / image.width()
+        canvas = document.beginPage(width, height)
+        canvas.drawImageRect(image, skia.Rect.MakeWH(width, height))
+        document.endPage()
+    document.close()
+    return bytes(stream.detachAsData())
+
+
 def render_pdf(text: str, style: NotebookStyle | None = None) -> bytes:
     """Vektor PDF: har varaq alohida bet, yozuv sifatini yo'qotmasdan kattalashtiriladi."""
     return render_pdf_parts([(text, style or NotebookStyle())])

@@ -8,6 +8,7 @@ from typing import Any
 
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS, RANGES, Paper
+from daftar.photo.look import LIGHTS, WATERMARKS
 
 SHEET_CHOICES = (12, 36, 48, 96)
 TITLE_MAX = 40
@@ -37,7 +38,13 @@ class Prefs:
     math: bool = True
     seed: int = 7
     send_as: str = "photo"
-    """photo — rasm (siqilgan), file — PNG fayl (asl sifat)."""
+    """photo — rasm (siqilgan), file — fayl (asl sifat)."""
+    drawing: str = "pencil"
+    """Jadval va shakllar: pencil | pen."""
+    view: str = "photo"
+    """photo — ochiq daftar surati, scan — tekis toza varaq."""
+    light: str = "auto"
+    watermark: str = "auto"
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -57,10 +64,14 @@ class Prefs:
             math=bool(raw.get("math", base.math)),
             seed=int(raw.get("seed", base.seed)) & 0x7FFFFFFF,
             send_as=raw.get("send_as") if raw.get("send_as") in ("photo", "file") else base.send_as,
+            drawing=raw.get("drawing") if raw.get("drawing") in ("pencil", "pen") else base.drawing,
+            view=raw.get("view") if raw.get("view") in ("photo", "scan") else base.view,
+            light=raw.get("light") if raw.get("light") in LIGHTS else base.light,
+            watermark=raw.get("watermark") if raw.get("watermark") in WATERMARKS else base.watermark,
         )
 
 
-SIDE_STYLE_KEYS = ("ink", "font", "font_size", "line_gap", "margin_left", "wobble", "math", "seed")
+SIDE_STYLE_KEYS = ("ink", "font", "font_size", "line_gap", "margin_left", "wobble", "math", "seed", "drawing")
 """Bet yozilgan paytdagi uslubdan saqlanadigan qismi (qog'oz — daftarniki, tomon — bet raqamidan)."""
 
 
@@ -72,7 +83,7 @@ def side_style(prefs: Prefs) -> dict[str, Any]:
 @dataclass
 class Side:
     idx: int
-    """0 dan: juft — old tomon (chegara chapda), toq — orqa tomon (chegara o'ngda)."""
+    """0 dan: juft — old tomon (ochiq daftarda o'ng bet), toq — orqa tomon (chap bet)."""
     text: str
     style: dict[str, Any] | None
     """Bet yozilgan paytdagi uslub: keyin sozlama o'zgarsa ham bet aynan shunday chiziladi."""

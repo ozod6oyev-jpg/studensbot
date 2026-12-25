@@ -23,6 +23,7 @@ from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS, Paper
 from daftar.notebook import MAX_CHARS, Position, write
 from daftar.notebook.gallery import font_pages, gallery_png
+from daftar.photo import LIGHTS, WATERMARKS
 from daftar.store import SHEET_CHOICES, Notebook, Store
 
 
@@ -360,10 +361,22 @@ async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: 
     elif key == "send":
         prefs.send_as = "file" if value == "file" else "photo"
         note = (
-            "🖼 Betlar PNG fayl bo'lib keladi (asl sifat)"
+            "🖼 Betlar fayl bo'lib keladi (asl sifat)"
             if prefs.send_as == "file"
             else "🖼 Betlar rasm bo'lib keladi"
         )
+    elif key == "view" and value in ui.VIEWS:
+        prefs.view = value
+        note = f"📷 Betlar endi: {ui.VIEWS[value]}"
+    elif key == "drawing" and value in ui.DRAWINGS:
+        prefs.drawing = value
+        note = f"✏️ Shakl va jadvallar {ui.DRAWINGS[value]} chiziladi"
+    elif key == "light" and value in LIGHTS:
+        prefs.light = value
+        note = f"💡 Yorug'lik: {LIGHTS[value]}"
+    elif key == "mark" and value in WATERMARKS:
+        prefs.watermark = value
+        note = f"📱 Suv belgisi: {WATERMARKS[value]}"
     elif key == "shuffle":
         prefs.seed = random.randint(1, 2**31 - 1)
         note = "🎲 Yangi yozuvlar boshqacha «qo'l harakati» bilan yoziladi"
@@ -491,7 +504,24 @@ def routers() -> list[Router]:
     settings.callback_query.register(cb_settings_menu, ui.Set.filter(F.key == "menu"))
     settings.callback_query.register(
         cb_settings_value,
-        ui.Set.filter(F.key.in_({"ink", "size", "gap", "wobble", "math", "send", "shuffle", "font"})),
+        ui.Set.filter(
+            F.key.in_(
+                {
+                    "ink",
+                    "size",
+                    "gap",
+                    "wobble",
+                    "math",
+                    "send",
+                    "shuffle",
+                    "font",
+                    "view",
+                    "light",
+                    "mark",
+                    "drawing",
+                }
+            )
+        ),
     )
     settings.callback_query.register(cb_font_page, ui.Set.filter(F.key == "font_page"))
     writing.message.register(write_text, StateFilter(None), F.text)

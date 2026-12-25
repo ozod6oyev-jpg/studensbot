@@ -282,3 +282,16 @@ def test_callbacks_are_always_answered(h: Harness):
     notebook_id = make_book(h)
     for data in (ui.Book(action="open", id=notebook_id).pack(), ui.Set(key="menu", value="ink").pack()):
         assert sent(h.press(data), AnswerCallbackQuery)
+
+
+def test_photo_settings(h: Harness):
+    for key, value in (("light", "evening"), ("mark", "galaxy"), ("view", "scan"), ("drawing", "pen")):
+        h.press(ui.Set(key=key, value=value).pack())
+    prefs = h.store.prefs(OWNER)
+    assert (prefs.light, prefs.watermark, prefs.view, prefs.drawing) == ("evening", "galaxy", "scan", "pen")
+    for menu in ("light", "mark"):
+        assert texts(h.press(ui.Set(key="menu", value=menu).pack()))
+
+
+def test_help_fits_one_message(h: Harness):
+    assert len(ui.help_text()) < 4096

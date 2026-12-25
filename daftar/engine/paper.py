@@ -13,9 +13,6 @@ import skia
 from daftar.engine.style import PAGE_SIZES, NotebookStyle, PageFormat, Paper
 
 PAPER_RGB = (255, 255, 255)
-RULE_RGB = (152, 170, 200)
-GRID_RGB = (156, 180, 204)
-MARGIN_RGB = (214, 85, 106)
 
 
 @dataclass(frozen=True)
@@ -31,9 +28,9 @@ class Geometry:
     """Qizil chegaraning chetdan masofasi."""
     first_baseline: float
     text_left: float
-    """Old tomonda matn boshlanadigan x."""
+    """Old tomonda matn boshlanadigan x (buklama yonidan)."""
     verso_text_left: float
-    """Orqa tomonda matn boshlanadigan x (chegara o'ngda)."""
+    """Orqa tomonda matn boshlanadigan x (chegaradan keyin)."""
     text_width: float
     lines_per_page: int
 
@@ -53,10 +50,11 @@ def geometry(style: NotebookStyle) -> Geometry:
     margin_gap = round(20 * k)
     bottom_margin = round(72 * k)
 
-    text_left = margin_left + margin_gap
-    text_right = width - edge_gap
-    verso_text_left = edge_gap
-    verso_text_right = width - margin_left - margin_gap
+    # Qizil chegara doim tashqi chetda: ochiq daftarda chap betda chapda, o'ng betda o'ngda.
+    text_left = edge_gap
+    text_right = width - margin_left - margin_gap
+    verso_text_left = margin_left + margin_gap
+    verso_text_right = width - edge_gap
     # Ikkala tomonda matn kengligi teng — qatorlarga bo'linish bir xil qoladi.
     text_width = max(80.0, min(text_right - text_left, verso_text_right - verso_text_left))
 
@@ -81,11 +79,12 @@ def _color(rgb: tuple[int, int, int], alpha: float) -> int:
 
 def paint_paper(canvas: skia.Canvas, geo: Geometry, style: NotebookStyle, verso: bool) -> None:
     """Qog'oz: oq fon, yo'l-yo'l chiziqlar yoki kataklar, qizil chegara."""
-    canvas.clear(skia.Color(*PAPER_RGB))
+    tones = style.tones
+    canvas.clear(skia.Color(*tones.paper))
     paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style)
 
     if style.paper == Paper.LINED:
-        paint.setColor(_color(RULE_RGB, 0.7))
+        paint.setColor(_color(tones.rule, 0.7 * tones.strength))
         paint.setStrokeWidth(1.9)
         y = geo.rule_top % geo.line_gap
         while y < geo.height:
@@ -94,7 +93,7 @@ def paint_paper(canvas: skia.Canvas, geo: Geometry, style: NotebookStyle, verso:
 
     elif style.paper == Paper.GRID:
         cell = style.grid_cell
-        paint.setColor(_color(GRID_RGB, 0.42))
+        paint.setColor(_color(tones.grid, 0.42 * tones.strength))
         paint.setStrokeWidth(1.0)
         # To'r matn boshiga va birinchi asosiy chiziqqa bog'lanadi: raqamlar kataklarga tushadi.
         x0 = geo.text_left_for(verso) % cell
@@ -109,7 +108,7 @@ def paint_paper(canvas: skia.Canvas, geo: Geometry, style: NotebookStyle, verso:
             y += cell
 
     if style.margin_line and style.paper != Paper.PLAIN:
-        x = geo.width - 1 - geo.margin_left if verso else geo.margin_left
-        paint.setColor(_color(MARGIN_RGB, 0.62))
+        x = geo.margin_left if verso else geo.width - 1 - geo.margin_left
+        paint.setColor(_color(tones.margin, 0.62))
         paint.setStrokeWidth(1.6)
         canvas.drawLine(x, 0, x, geo.height, paint)

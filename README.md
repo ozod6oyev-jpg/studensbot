@@ -28,6 +28,11 @@ studensbot/
 │   │   ├── handlers.py    oqimlar: menyu, daftarlar, yozish joyi, sozlamalar, yozish
 │   │   ├── middleware.py  oq ro'yxat (begonaga jimlik), chat navbati
 │   │   └── send.py        betlar (albom) va PDF yuborish
+│   ├── photo/             daftar surati
+│   │   ├── look.py        unikallik: daftar ko'rinishi va surat sharoiti (daftar ID'sidan)
+│   │   ├── scene.py       ochiq daftar, betlar egilishi, kamera, yorug'lik
+│   │   ├── texture.py     qog'oz sirti va stol
+│   │   └── watermark.py   telefon suv belgisi
 │   └── engine/            qo'lyozma dvigateli
 │       ├── style.py       qog'oz, siyoh, format, uslub
 │       ├── fonts.py       shriftlar: HarfBuzz shakllantirish, Skia konturlar
@@ -35,6 +40,7 @@ studensbot/
 │       ├── layout.py      matn → atomlar → qatorlar → betlar
 │       ├── ink.py         qalam: tebranish, siyoh, chiziqlar
 │       ├── render.py      PNG/JPEG va vektor PDF
+│       ├── shapes.py      geometrik shakllar va grafiklar
 │       ├── symbols.py     shriftda yo'q belgilar (qalam harakatlari)
 │       ├── data/          fonts.json (shriftlar ro'yxati), symbols.json
 │       └── math/          matematika: parser → TeX qoidalari bilan joylash
@@ -66,6 +72,12 @@ uv run python -m daftar.engine "Kasr: \frac{3}{4} + \frac{1}{2}" -o varaq.png
 uv run python -m daftar.engine -f matn.txt --paper grid --font marckscript --scale 2 -o varaq.png
 uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 ```
+
+## Matn yozish imkoniyatlari
+
+- `# Sarlavha` — o'rtada; `\qalam{matn}` — oddiy qalamda.
+- Jadval: `| a | b |` qatorlari. Shakl: `[uchburchak ABC AB=3 BC=5 AC=4]`, grafik: `[grafik y=x^2 x=-3..3]`.
+- Betlar odatda ochiq daftar surati bo'lib chiqadi; sozlamada «toza varaq» tanlansa — tekis varaq va vektor PDF.
 
 ## Server
 

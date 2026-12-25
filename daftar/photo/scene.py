@@ -1,0 +1,374 @@
+"""Sahna: stol ustida ochiq daftar va unga qaragan kamera.
+
+Betlar uch o'lchamli sirt (buklama yonida ko'tarilgan qog'oz) sifatida hisoblanadi, shuning uchun
+kataklar, chiziqlar va yozuv qog'oz bilan birga egiladi. Koordinatalar varaq pikselida:
+x — o'ngga (0 — buklama), y — pastga, z — kameraga qarab yuqoriga.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+import skia
+
+from daftar.photo.look import RGB, BookLook, Shot
+from daftar.photo.texture import noise, paper_grain, table_surface, to_array, to_image
+from daftar.photo.watermark import draw_watermark
+
+SUPERSAMPLE = 1.5
+_COLS, _ROWS = 44, 30
+_LINEAR = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
+
+
+@dataclass
+class Spread:
+    """Ochiq daftarning ikki beti. None — varaq yo'q, muqovaning ichi ko'rinadi."""
+
+    left: skia.Image | None
+    right: skia.Image | None
+    focus: str
+    """Kamera qaragan bet: left | right"""
+    page_size: tuple[int, int]
+    sheets_left: int = 0
+    sheets_right: int = 0
+    loose: bool = False
+    """Daftar emas, alohida varaq (toza A4)."""
+
+
+class Surface:
+    """Bir tomondagi bet sirti: (u, v) → (x, y, z). u — buklamadan tashqariga, v — tepadan pastga."""
+
+    def __init__(
+        self, side: int, size: tuple[int, int], look: BookLook, stack: float, wave: float, flat: bool
+    ):
+        self.side = side
+        self.width, self.height = size
+        self.stack = stack
+        self.flat = flat
+        self.wave = wave
+        self.look = look
+        s = np.linspace(0.0, self.width, 240)
+        z = self._profile(s)
+        slope = np.gradient(z, s)
+        # Qog'oz cho'zilmaydi: qiya joyda gorizontal kenglik kamayadi.
+        run = np.concatenate([[0.0], np.cumsum(np.sqrt(np.clip(1 - slope[:-1] ** 2, 0.2, 1)) * np.diff(s))])
+        self._s, self._x, self._slope = s, run, slope
+
+    def _profile(self, s: np.ndarray) -> np.ndarray:
+        if self.flat:
+            return np.zeros_like(s)
+        rise = self.stack * (1 - np.exp(-s / (self.stack * 1.4 + 22)))
+        t = s / (self.look.curl_at * self.width)
+        return rise + self.look.curl * t * np.exp(1 - t)
+
+    def at(self, u: np.ndarray, v: np.ndarray, drop: float = 0.0, outset: float = 0.0) -> np.ndarray:
+        """(..., 3) nuqtalar. `drop` — sirtdan pastroqdagi qatlam, `outset` — chetdan chiqishi."""
+        s = u * self.width
+        x = np.interp(s, self._s, self._x)
+        z = self._profile(s)
+        if not self.flat:
+            z = z * (1 + 0.16 * self.wave * np.cos(v * math.pi)) + self.look.corner * u**5 * (
+                v**4 + 0.4 * (1 - v) ** 4
+            )
+            z = z + 1.6 * np.sin(u * 7 + v * 5 + self.wave * 4) * u
+        z = np.maximum(0.0, z - drop)
+        return np.stack(
+            [self.side * (x + outset * u), v * self.height + outset * 0.35 * (2 * v - 1), z], axis=-1
+        )
+
+    def shading(self, light_x: float) -> np.ndarray:
+        """Betning buklamadan chetgacha yorug'ligi (0–1), 128 nuqta."""
+        s = np.linspace(0, self.width, 128)
+        if self.flat:
+            shade = np.full(128, 0.985)
+        else:
+            slope = np.interp(s, self._s, self._slope) * self.side
+            shade = 0.97 - np.clip(slope * light_x, -0.12, 0.6) * 0.42
+        gutter = 0.0 if self.flat and self.stack < 0 else 1.0
+        shade = shade - gutter * (0.30 * np.exp(-s / 17) + 0.13 * np.exp(-s / 75))
+        return np.clip(shade, 0.35, 1.0)
+
+
+class Camera:
+    def __init__(self, shot: Shot, target: tuple[float, float], page_height: float) -> None:
+        a, b, c = (math.radians(v) for v in (shot.tilt, shot.yaw, shot.roll))
+        pitch = np.array([[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]])
+        yaw = np.array([[math.cos(b), 0, -math.sin(b)], [0, 1, 0], [math.sin(b), 0, math.cos(b)]])
+        roll = np.array([[math.cos(c), -math.sin(c), 0], [math.sin(c), math.cos(c), 0], [0, 0, 1]])
+        self.matrix = pitch @ yaw @ roll
+        self.target = np.array([*target, 0.0])
+        self.distance = shot.distance * page_height
+        self.scale, self.offset = 1.0, np.zeros(2)
+
+    def project(self, points: np.ndarray) -> np.ndarray:
+        p = (points - self.target) @ self.matrix.T
+        k = self.distance / (self.distance - p[..., 2])
+        return np.stack([p[..., 0] * k, p[..., 1] * k], axis=-1) * self.scale + self.offset
+
+
+def _path(points: np.ndarray) -> skia.Path:
+    path = skia.Path()
+    path.addPoly([skia.Point(float(x), float(y)) for x, y in points], True)
+    return path
+
+
+def _rounded(x0: float, y0: float, x1: float, y1: float, r: float) -> np.ndarray:
+    points = []
+    for cx, cy, start in (
+        (x1 - r, y0 + r, -90),
+        (x1 - r, y1 - r, 0),
+        (x0 + r, y1 - r, 90),
+        (x0 + r, y0 + r, 180),
+    ):
+        for i in range(7):
+            t = math.radians(start + 15 * i)
+            points.append((cx + r * math.cos(t), cy + r * math.sin(t), 0.0))
+    return np.array(points)
+
+
+def _outline(surface: Surface, drop: float = 0.0, outset: float = 0.0) -> np.ndarray:
+    t = np.linspace(0, 1, 40)
+    one, zero = np.ones_like(t), np.zeros_like(t)
+    u = np.concatenate([t, one, t[::-1]])
+    v = np.concatenate([zero, t, one])
+    return surface.at(u, v, drop, outset)
+
+
+def _rgb(color: RGB, k: float = 1.0) -> int:
+    return skia.Color(*(max(0, min(255, round(c * k))) for c in color))
+
+
+def _finished_page(page: skia.Image, surface: Surface, look: BookLook, light_x: float) -> skia.Image:
+    """Bet rasmiga qog'oz sirti va egilish soyasini qo'shadi."""
+    width, height = page.width(), page.height()
+    canvas_surface = skia.Surface(width, height)
+    canvas = canvas_surface.getCanvas()
+    canvas.drawImage(page, 0, 0)
+    multiply = skia.Paint(BlendMode=skia.BlendMode.kMultiply)
+    area = skia.Rect.MakeWH(width, height)
+    grain = paper_grain(look.seed, look.surface, look.grain, 1000, round(1000 * height / width))
+    canvas.save()
+    if surface.side < 0:  # qo'shni betlarda sirt naqshi takrorlanib ko'rinmasin
+        canvas.scale(-1, -1)
+        canvas.translate(-width, -height)
+    canvas.drawImageRect(grain, area, _LINEAR, multiply)
+    canvas.restore()
+    shade = surface.shading(light_x) * 255
+    if surface.side < 0:
+        shade = shade[::-1]
+    strip = np.repeat(np.repeat(shade[None, :, None], 2, axis=0), 3, axis=2)
+    canvas.drawImageRect(to_image(strip), area, _LINEAR, multiply)
+    return canvas_surface.makeImageSnapshot().withDefaultMipmaps()
+
+
+def _draw_page(canvas: skia.Canvas, camera: Camera, surface: Surface, image: skia.Image) -> None:
+    u, v = np.meshgrid(np.linspace(0, 1, _COLS + 1), np.linspace(0, 1, _ROWS + 1))
+    points = camera.project(surface.at(u, v)).reshape(-1, 2)
+    across = u if surface.side > 0 else 1 - u
+    textures = np.stack([across * image.width(), v * image.height()], axis=-1).reshape(-1, 2)
+    row = _COLS + 1
+    indices: list[int] = []
+    for r in range(_ROWS):
+        for c in range(_COLS):
+            i = r * row + c
+            indices += [i, i + 1, i + row, i + 1, i + row + 1, i + row]
+    mesh = skia.Vertices(
+        skia.Vertices.kTriangles_VertexMode,
+        [skia.Point(float(x), float(y)) for x, y in points],
+        [skia.Point(float(x), float(y)) for x, y in textures],
+        None,
+        indices,
+    )
+    paint = skia.Paint(AntiAlias=True, Shader=image.makeShader(samplingOptions=_LINEAR))
+    canvas.drawVertices(mesh, paint)
+
+
+def _draw_stack(
+    canvas: skia.Canvas,
+    camera: Camera,
+    surface: Surface,
+    look: BookLook,
+    sheets: int,
+    rng: np.random.Generator,
+) -> None:
+    """Bet ostidagi varaqlar: chetlari yoyilgan qatlamlar — daftar qalinligi shundan seziladi."""
+    if sheets <= 0:
+        return
+    layers = min(18, max(2, round(2 + sheets * 0.34)))
+    fan = look.fan * (3.0 + 0.16 * sheets)
+    edge = skia.Paint(
+        AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, camera.scale * 0.8)
+    )
+    for i in range(layers):
+        part = 1 - i / layers
+        path = _path(
+            camera.project(_outline(surface, surface.stack * part, fan * part + rng.uniform(-0.9, 0.9)))
+        )
+        canvas.drawPath(
+            path, skia.Paint(AntiAlias=True, Color=_rgb(look.tones.paper, rng.uniform(0.80, 0.93)))
+        )
+        edge.setColor(_rgb(look.tones.paper, rng.uniform(0.56, 0.74)))
+        canvas.drawPath(path, edge)
+
+
+def _frame(shot: Shot, spread: Spread, camera: Camera, long_side: int) -> tuple[int, int]:
+    """Kadr: tanlangan bet to'liq, qo'shni bet qisman ko'rinadi."""
+    width, height = spread.page_size
+    rng = np.random.default_rng(shot.seed + 1)
+    side = 1 if spread.focus == "right" else -1
+    bleed = 0.0 if spread.loose else 12.0
+    u, v = np.meshgrid(np.linspace(0, 1, 9), np.linspace(0, 1, 9))
+    if spread.loose:
+        xs = (u - 0.5) * width
+    else:
+        inner = shot.neighbour * width
+        xs = side * (-inner + u * (width + inner + bleed))
+    corners = np.stack([xs, v * (height + 2 * bleed) - bleed, np.full_like(u, 20.0)], axis=-1)
+    flat = camera.project(corners).reshape(-1, 2)
+    (x0, y0), (x1, y1) = flat.min(axis=0), flat.max(axis=0)
+    if not spread.loose:
+        # Qo'shni bet tomonda kadr daftar ichidan kesiladi.
+        inner_edge = camera.project(corners[:, 0]).mean(axis=0)[0]
+        x0, x1 = (inner_edge, x1) if side > 0 else (x0, inner_edge)
+    left, right = rng.uniform(24, 78, 2)
+    top, bottom = rng.uniform(26, 72, 2)
+    if shot.watermark:
+        bottom += 62
+    if not spread.loose:
+        left, right = (0.0, right) if side > 0 else (left, 0.0)
+    x0, x1, y0, y1 = x0 - left, x1 + right, y0 - top, y1 + bottom
+    k = long_side / max(x1 - x0, y1 - y0)
+    camera.scale = k
+    camera.offset = np.array([-x0 * k, -y0 * k])
+    return round((x1 - x0) * k), round((y1 - y0) * k)
+
+
+def photograph(spread: Spread, look: BookLook, shot: Shot, long_side: int = 1800) -> skia.Image:
+    """Daftarning tayyor surati."""
+    page_w, page_h = spread.page_size
+    rng = np.random.default_rng(shot.seed)
+    side = 1 if spread.focus == "right" else -1
+    target = (0.0, page_h / 2) if spread.loose else (side * page_w * 0.42, page_h / 2)
+    camera = Camera(shot, target, page_h)
+    out_w, out_h = _frame(shot, spread, camera, long_side)
+    camera.scale *= SUPERSAMPLE
+    camera.offset = camera.offset * SUPERSAMPLE
+    big_w, big_h = round(out_w * SUPERSAMPLE), round(out_h * SUPERSAMPLE)
+
+    surface = skia.Surface(big_w, big_h)
+    canvas = surface.getCanvas()
+    table = table_surface(shot.table, look.seed ^ shot.seed, big_w // 3, big_h // 3)
+    canvas.drawImageRect(table, skia.Rect.MakeWH(big_w, big_h), _LINEAR)
+    light_x = 1.0 if shot.lamp[0] > 0.5 else -1.0
+    away = np.array([-light_x, 0.6])
+
+    def shadow(path: skia.Path, reach: float, blur: float, alpha: int) -> None:
+        moved = skia.Path(path)
+        moved.offset(float(away[0] * reach * camera.scale), float(away[1] * reach * camera.scale))
+        paint = skia.Paint(AntiAlias=True, Color=skia.Color(18, 12, 8, alpha))
+        paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, blur * camera.scale))
+        canvas.drawPath(moved, paint)
+
+    if spread.loose:
+        image = spread.right or spread.left
+        assert image is not None
+        _loose_sheet(canvas, camera, image, spread, look, light_x, shadow)
+    else:
+        total = spread.sheets_left + spread.sheets_right
+        cover = _path(camera.project(_rounded(-page_w - 13, -10, page_w + 13, page_h + 11, 16)))
+        shadow(cover, 9 + total * 0.12, 13, 130)
+        shadow(cover, 3, 4, 120)
+        canvas.drawPath(cover, skia.Paint(AntiAlias=True, Color=_rgb(look.cover)))
+        board = _path(camera.project(_rounded(-page_w - 8.5, -6.5, page_w + 8.5, page_h + 6.5, 13)))
+        canvas.drawPath(board, skia.Paint(AntiAlias=True, Color=_rgb(look.board, 0.93)))
+        for sign, page, sheets in (
+            (-1, spread.left, spread.sheets_left),
+            (1, spread.right, spread.sheets_right),
+        ):
+            flat = page is None
+            stack = 0.0 if flat else 2.5 + 0.44 * sheets
+            sheet = Surface(sign, spread.page_size, look, stack, float(rng.uniform(-1, 1)), flat)
+            if page is None:
+                blank = skia.Surface(page_w, page_h)
+                blank.getCanvas().clear(_rgb(look.board))
+                page = blank.makeImageSnapshot()
+            else:
+                _draw_stack(canvas, camera, sheet, look, sheets, rng)
+            _draw_page(canvas, camera, sheet, _finished_page(page, sheet, look, light_x))
+            if not flat:
+                line = skia.Paint(
+                    AntiAlias=True, Style=skia.Paint.kStroke_Style, Color=skia.Color(96, 86, 70, 92)
+                )
+                line.setStrokeWidth(1.0 * camera.scale)
+                canvas.drawPath(_path(camera.project(_outline(sheet))), line)
+
+    small = skia.Surface(out_w, out_h)
+    small.getCanvas().drawImageRect(surface.makeImageSnapshot(), skia.Rect.MakeWH(out_w, out_h), _LINEAR)
+    photo = to_image(_develop(to_array(small.makeImageSnapshot()), shot, rng))
+    if shot.watermark is None:
+        return photo
+    canvas = small.getCanvas()
+    canvas.drawImage(photo, 0, 0)
+    draw_watermark(canvas, out_w, out_h, *shot.watermark)
+    return small.makeImageSnapshot()
+
+
+def _loose_sheet(
+    canvas: skia.Canvas,
+    camera: Camera,
+    image: skia.Image,
+    spread: Spread,
+    look: BookLook,
+    light_x: float,
+    shadow: Callable[[skia.Path, float, float, int], None],
+) -> None:
+    """Alohida varaq: ozgina to'lqinlangan, muqovasiz."""
+    page_w, page_h = spread.page_size
+
+    class Sheet(Surface):
+        def at(self, u, v, drop=0.0, outset=0.0):  # type: ignore[no-untyped-def]
+            z = 5 + 7 * np.sin(u * 2.6 + 0.4 + self.wave) + look.corner * 1.3 * u**5 * v**4
+            return np.stack([(u - 0.5) * page_w, v * page_h, z], axis=-1)
+
+    sheet = Sheet(1, spread.page_size, look, -1.0, look.curl_at * 3, True)
+    outline = _path(camera.project(_outline(sheet)))
+    shadow(outline, 6, 9, 120)
+    shadow(outline, 2, 2.5, 90)
+    _draw_page(canvas, camera, sheet, _finished_page(image, sheet, look, light_x))
+    edge = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, Color=skia.Color(110, 100, 84, 90))
+    edge.setStrokeWidth(camera.scale)
+    canvas.drawPath(outline, edge)
+
+
+def _develop(image: np.ndarray, shot: Shot, rng: np.random.Generator) -> np.ndarray:
+    """Yorug'lik va kamera izi: kunduzgi deraza yoki kechki chiroq, vinyet, shovqin, oq balansi."""
+    height, width = image.shape[:2]
+    y, x = np.meshgrid(
+        np.linspace(0, 1, height, dtype=np.float32), np.linspace(0, 1, width, dtype=np.float32), indexing="ij"
+    )
+    lamp_x, lamp_y = shot.lamp
+    distance = np.sqrt((x - lamp_x) ** 2 + (y - lamp_y) ** 2)
+    evening = shot.light == "evening"
+    if evening:
+        gain = 0.55 + 0.52 * np.exp(-((distance / 0.92) ** 2))
+        balance = np.array([1.07, 0.955, 0.77 - 0.05 * shot.warmth], np.float32)
+        grain = 5.2 * shot.noise
+    else:
+        gain = 1.05 - 0.17 * np.clip(distance - 0.25, 0, 1.4)
+        balance = np.array([1.0 + 0.02 * shot.warmth, 0.995, 0.985 - 0.045 * shot.warmth], np.float32)
+        grain = 2.3 * shot.noise
+    gain += 0.018 * noise(rng, width, height, width / 3, height / 3)
+    gain *= 1 - (0.20 if evening else 0.10) * ((x - 0.5) ** 2 + (y - 0.5) ** 2)
+    if shot.phone_shadow:
+        # Suratga olayotgan odamning yumshoq soyasi chiroqqa qarama-qarshi tomondan tushadi.
+        edge = (x if lamp_x < 0.5 else 1 - x) * 0.75 + y * 0.65
+        gain *= 1 - (0.20 if evening else 0.12) / (1 + np.exp(-(edge - 1.02) / 0.045))
+    gain *= 1 + shot.exposure
+    out = image * gain[:, :, None] * balance
+    luma = rng.normal(0, grain, (height, width, 1)).astype(np.float32)
+    chroma = np.stack([noise(rng, width, height, 3, 3) for _ in range(3)], axis=-1) * grain * 0.55
+    # Qorong'i joyda shovqin kuchliroq ko'rinadi.
+    return out + (luma + chroma) * (1.25 - out / 420)
