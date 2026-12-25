@@ -2,6 +2,20 @@
  "fallback": "caveat",
  "fonts": [
   {
+   "id": "husnixat",
+   "label": "Husnixat — maktab yozuvi (ulangan)",
+   "family": "Husnixat",
+   "file": "husnixat.ttf",
+   "category": "ozbek",
+   "cyrillic": false,
+   "latin": true,
+   "mathScore": 0,
+   "sizeScale": 1.15,
+   "inkDensity": 0.0313,
+   "nib": 0.041,
+   "license": "husnixat.txt"
+  },
+  {
    "id": "ozbekyozma",
    "label": "O'zbek yozma — o'zbek qo'l yozuvi",
    "family": "O'zbek yozma",

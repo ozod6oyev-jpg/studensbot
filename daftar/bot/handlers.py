@@ -340,12 +340,12 @@ async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: 
         ratio = prefs.line_gap / prefs.font_size
         prefs.font_size = float(value)
         prefs.line_gap = float(min(80, max(40, round(prefs.font_size * ratio))))
-        note = f"🔠 O'lcham: {value}px (qator oralig'i {prefs.line_gap:g}px)"
+        note = f"🔠 O'lcham: {value}px"
     elif key == "gap":
         ratio = dict(ui.GAPS).get(value)
         if ratio:
             prefs.line_gap = float(min(80, max(40, ui.gap_for(prefs, ratio))))
-            note = f"📏 Qator oralig'i: {value} ({prefs.line_gap:g}px)"
+            note = f"📏 Qator oralig'i (katak va toza varaqda): {value} ({prefs.line_gap:g}px)"
     elif key == "wobble":
         level = dict(ui.WOBBLES).get(value)
         if level is not None:

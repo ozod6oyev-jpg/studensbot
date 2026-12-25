@@ -30,7 +30,7 @@ class Prefs:
     """Chatning yozuv sozlamalari (yangi yozuvlar shu bilan yoziladi)."""
 
     ink: str = "blue"
-    font: str = "caveat"
+    font: str = "husnixat"
     font_size: float = 34.0
     line_gap: float = 56.0
     margin_left: float = 120.0

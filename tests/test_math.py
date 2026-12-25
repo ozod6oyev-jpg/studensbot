@@ -169,8 +169,33 @@ def test_lined_table_rows_sit_between_paper_rules():
     style = NotebookStyle()
     ts, box = typeset(r"\begin{tabular}{|c|c|} \hline a & b \\ \hline c & d \\ \hline \end{tabular}", style)
     ys = sorted({round(p.y1, 3) for p in box.prims if isinstance(p, Rule) and p.y1 == p.y2})
-    assert [y2 - y1 for y1, y2 in zip(ys, ys[1:], strict=False)] == pytest.approx([style.line_gap] * 2)
+    assert [y2 - y1 for y1, y2 in zip(ys, ys[1:], strict=False)] == pytest.approx(
+        [style.row_gap] * 2, abs=0.01
+    )
     assert ys[1] == pytest.approx(ts.ruled_offset)
+
+
+@pytest.mark.parametrize("font", ["husnixat", "caveat"])
+@pytest.mark.parametrize("size", [26, 34, 42, 52])
+def test_lined_table_text_is_not_struck_by_paper_rules(font, size):
+    """Oddiy jadval qatori bitta chiziq orasida: qog'oz chizig'i yozuv ustidan o'tmaydi."""
+    style = NotebookStyle(font=font, font_size=size)
+    src = (
+        r"\begin{tabular}{|c|c|} \hline \text{t, s} & 0 \\ \hline \text{v, m/s} & 11 \\ \hline \end{tabular}"
+    )
+    _, box = typeset(src, style)
+    ys = sorted({round(p.y1, 3) for p in box.prims if isinstance(p, Rule) and p.y1 == p.y2})
+    assert ys[-1] - ys[0] == pytest.approx(style.row_gap * 2, abs=0.01)
+
+
+def test_tall_table_row_stands_on_a_paper_rule():
+    style = NotebookStyle(font_size=42)
+    src = r"\begin{tabular}{|c|c|} \hline \frac{a}{b} & x \\ \hline \end{tabular}"
+    _, box = typeset(src, style)
+    ys = sorted({round(p.y1, 3) for p in box.prims if isinstance(p, Rule) and p.drawing and p.y1 == p.y2})
+    assert ys[-1] - ys[0] > style.row_gap * 1.5
+    x = max((p for p in box.prims if isinstance(p, Glyph)), key=lambda p: p.x)
+    assert x.y / style.row_gap == pytest.approx(round(x.y / style.row_gap), abs=0.01)
 
 
 # ---------------------------------------------------------------- chizish

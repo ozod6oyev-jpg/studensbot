@@ -129,3 +129,30 @@ def test_pdf_is_vector_document():
     pdf = render_pdf(TEXT, NotebookStyle())
     assert pdf.startswith(b"%PDF")
     assert b"/Type /Page" in pdf or b"/Type/Page" in pdf
+
+
+@pytest.mark.parametrize("line_gap", [40, 56, 80])
+def test_lined_notebook_has_23_lines_8_mm_apart(line_gap):
+    """Maktab daftari standarti (GOST 12063-89): sozlamadagi qator oralig'i chiziqlarni o'zgartirmaydi."""
+    result = render_notebook("", NotebookStyle(line_gap=line_gap))
+    page = result.pages[0].rgba()
+    column = page[:, page.shape[1] // 2, :3].astype(int).sum(axis=1) < 690
+    rules = np.flatnonzero(np.diff(column.astype(int)) == 1) + 1
+    mm = page.shape[0] / 205
+    assert len(rules) == 23
+    assert np.diff(rules) / mm == pytest.approx([8.0] * 22, abs=0.2)
+    assert rules[0] / mm == pytest.approx(16, abs=0.4)
+    assert 205 - rules[-1] / mm == pytest.approx(13, abs=0.4)
+
+
+@pytest.mark.parametrize("size", [26, 34, 42, 52])
+@pytest.mark.parametrize("font", ["husnixat", "caveat", "monsieurladoulaise"])
+def test_plain_text_uses_every_line(font, size):
+    text = "\n".join(["Jismning tezligi yo'nalishi bo'yicha"] * 6)
+    layout, _ = layout_for(text, NotebookStyle(font=font, font_size=size))
+    assert not any(line.empty for line in layout.lines)
+
+
+def test_tall_formula_still_gets_room():
+    layout, _ = layout_for("matn\n$\\frac{a}{b}$\nmatn", NotebookStyle(font="husnixat"))
+    assert len(layout.lines) > 3

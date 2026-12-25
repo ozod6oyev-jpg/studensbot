@@ -16,6 +16,11 @@ __pycache__/
 # Mahalliy ma'lumotnoma materiallar (shaxsiy qo'lyozma surati, skrinshotlar) — git'ga kirmaydi
 /reference/
 
+# Ildizga tashlangan kitob, namuna va skrinshotlar — git'ga kirmaydi
+/*.pdf
+/*.jpg
+/*.png
+
 # Muharrir va tizim fayllari
 .DS_Store
 .idea/

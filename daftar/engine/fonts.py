@@ -36,10 +36,12 @@ class FontEntry:
     ink_density: float
     """"n" harfi yuzasi (em²): 0.028 dan kichik bo'lsa shtrix juda ingichka."""
     license: str
+    nib: float = 0.0
+    """Shtrix qalinligi (em); 0 — o'lchanmagan. Qo'shimcha belgilar va kasr chizig'i shunga moslanadi."""
 
 
 CATEGORIES: dict[str, tuple[str, str]] = {
-    "ozbek": ("O'zbek qo'l yozuvi", "O'quvchilarning haqiqiy qo'l yozuvidan yasalgan — oʻ, gʻ bilan"),
+    "ozbek": ("O'zbek qo'l yozuvi", "Maktab husnixati va o'quvchi yozuvi — oʻ, gʻ bilan"),
     "erkin": ("Erkin qo'lyozma", "Tez, bemalol yozilgan — kundalik daftar uslubi"),
     "ozoda": ("Ozoda yozuv", "Tekis va o'qishga qulay — nazorat ishi, diktant"),
     "bosma": ("Bosma (pechat) uslub", "Harflar alohida-alohida — kichik sinflar uchun"),
@@ -64,6 +66,7 @@ def _load_library() -> tuple[str, dict[str, FontEntry]]:
             size_scale=item["sizeScale"],
             ink_density=item["inkDensity"],
             license=item["license"],
+            nib=item.get("nib", 0.0),
         )
         for item in raw["fonts"]
     }
@@ -74,6 +77,20 @@ FALLBACK_FONT_ID, LIBRARY = _load_library()
 
 GREEK_FONT_ID = "mansalva"
 """Yunon harflari (α, β, π, Δ…) to'liq bor qo'lyozma shrift — formulalarda zaxira sifatida."""
+
+
+PRINT_FONT_ID = "husnixat"
+"""Bosma bosh harflari bor shrift: ulangan yozuvda ham A, B, AB, ABC kabi nomlar bosmada yoziladi."""
+_PRINT_BASE = 0xE000
+
+
+def print_form(ch: str) -> str:
+    """Lotin bosh harfining bosma shakli (`PRINT_FONT_ID` shriftidagi maxsus kod)."""
+    return chr(_PRINT_BASE + ord(ch)) if "A" <= ch <= "Z" else ch
+
+
+def is_print_form(ch: str) -> bool:
+    return _PRINT_BASE + ord("A") <= ord(ch) <= _PRINT_BASE + ord("Z")
 
 
 def is_greek(ch: str) -> bool:
@@ -123,6 +140,10 @@ class Font:
     @property
     def size_scale(self) -> float:
         return self.entry.size_scale if self.entry else 1.0
+
+    @property
+    def nib(self) -> float:
+        return self.entry.nib if self.entry else 0.0
 
     @property
     def thin(self) -> bool:

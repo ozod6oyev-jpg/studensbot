@@ -9,14 +9,22 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from daftar.engine.fonts import Font, greek_font, is_greek
+from daftar.engine.fonts import (
+    PRINT_FONT_ID,
+    Font,
+    greek_font,
+    is_greek,
+    is_print_form,
+    load_font,
+    print_form,
+)
 from daftar.engine.ink import CONNECTED_CATEGORIES, Pen, WordFrame
 from daftar.engine.math import Box, Curve, Glyph, Rule, Typesetter, is_math, math_spans, parse
 from daftar.engine.math.nodes import Array, Row, Sym
+from daftar.engine.math.typeset import DIGIT_PITCH, MARK_PITCH, number_span
 from daftar.engine.paper import Geometry, geometry
 from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.style import NotebookStyle, Paper
@@ -71,6 +79,8 @@ class Atom:
     after_comma: bool = False
     start: int = -1
     """Matndagi o'rni (normalize qilingan matn bo'yicha) — betni qator chegarasidan bo'lish uchun."""
+    plain: Atom | None = field(default=None, repr=False)
+    """Katakdagi sonning gap ichida, oddiy so'z kabi yozilgan ko'rinishi."""
 
 
 @dataclass
@@ -120,13 +130,29 @@ class Builder:
         self.tracking = personal.tracking if personal else 1.0
         self.cell = style.grid_cell if style.paper == Paper.GRID else 0.0
         self.connected = bool(primary.entry and primary.entry.category in CONNECTED_CATEGORIES)
+        # Ulangan yozuvda ham AB, ABC kabi nomlar bosma harfda yoziladi (boshqa shriftlar o'zi shunday).
+        self.print_font = load_font(PRINT_FONT_ID) if self.connected else None
+        self.shouting = False
+        """Hozirgi satr butunlay bosh harflarda («MAVZU») — undagi so'zlar nom emas."""
         self.warnings: dict[str, None] = {}
         self._measured: dict[str, tuple[float, float, float] | None] = {}
         self._typesetter: Typesetter | None = None
 
     # -- belgi qaysi shriftdan
 
+    def printed(self, text: str, always: bool = False) -> str:
+        """Nuqta, kesma, burchak nomlari — bosma harfda; `always` — matndagi hamma bosh harf."""
+        if self.print_font is None:
+            return text
+        if always:
+            return "".join(print_form(ch) for ch in text)
+        if self.shouting:
+            return text
+        return _NAME.sub(lambda match: "".join(print_form(ch) for ch in match.group()), text)
+
     def _font_for(self, ch: str) -> Font | None:
+        if self.print_font is not None and is_print_form(ch):
+            return self.print_font
         if self.primary.has(ch):
             return self.primary
         if self.secondary is not None and self.secondary.has(ch):
@@ -235,14 +261,15 @@ class Builder:
             lined = self.style.paper == Paper.LINED
             geo = geometry(self.style)
             # Qog'oz chizig'i asosiy chiziqdan biroz pastda (yozuv chiziq ustida turadi).
-            offset = (geo.rule_top + geo.line_gap) - geo.first_baseline
+            offset = (geo.rule_top - geo.first_baseline) % geo.line_gap
             self._typesetter = Typesetter(
                 self,
                 self.size,
                 cell=self.cell,
-                ruled_pitch=self.style.line_gap if lined else 0.0,
+                ruled_pitch=self.style.row_gap if lined else 0.0,
                 ruled_offset=offset if lined else 0.0,
                 warnings=self.warnings,
+                nib=self.primary.nib,
             )
         return self._typesetter
 
@@ -290,7 +317,7 @@ class Builder:
     def block(self, box: Box) -> Atom:
         """Jadval yoki shakl: pastga emas, yuqoriga o'sadi — bet pastidan chiqib ketmaydi."""
         box = self.fitted(box)
-        gap = self.style.line_gap
+        gap = self.style.row_gap
         drop = max(0, math.ceil((box.depth - 0.35 * gap) / gap)) * gap
         if drop:
             box.shift(-drop)
@@ -315,7 +342,9 @@ class Builder:
         if spec is None:
             return None
         try:
-            box = draw_shape(spec, self, self.size, self.cell or self.style.line_gap / 2)
+            unit = self.cell or self.style.row_gap / 2
+            box = draw_shape(spec, self, self.size, unit, self.typesetter.ruled_pitch)
+            box.shift(self.typesetter.ruled_offset)
         except (ValueError, SyntaxError, ArithmeticError, RecursionError):
             self.warnings[f'Shakl tushunarsiz: "{line.strip()}"'] = None
             return None
@@ -332,14 +361,16 @@ class Builder:
                 if isinstance(prim, Glyph):
                     self.draw_text(pen, prim.text, x + prim.x, baseline + prim.y, prim.size, frame)
                 elif isinstance(prim, Rule):
-                    with pen.pencil() if prim.drawing else nullcontext():
-                        pen.line(
-                            x + prim.x1, baseline + prim.y1, x + prim.x2, baseline + prim.y2, prim.width,
-                            frame=frame, baseline=baseline,
-                        )  # fmt: skip
+                    ends = [(x + prim.x1, baseline + prim.y1), (x + prim.x2, baseline + prim.y2)]
+                    if prim.drawing:
+                        pen.sketch(ends, prim.width)
+                        continue
+                    pen.line(*ends[0], *ends[1], prim.width, frame=frame, baseline=baseline)
                 elif isinstance(prim, Curve):
                     points = [(x + px, baseline + py) for px, py in prim.points]
-                    with pen.pencil() if prim.drawing else nullcontext():
+                    if prim.drawing:
+                        pen.sketch(points, prim.width)
+                    else:
                         pen.curve(points, prim.width, frame, prim.smooth, baseline)
 
         return Atom(Kind.MATH, width, box.height, box.depth, draw)
@@ -354,8 +385,14 @@ class Builder:
 
     def word(self, word: str) -> Atom | None:
         if self.cell > 0 and is_cell_token(word):
-            return self.cell_word(word)
+            atom = self.cell_word(word)
+            if atom is not None and not _OPERATOR.search(word):
+                atom.plain = self.plain_word(word)
+            return atom
+        return self.plain_word(word)
 
+    def plain_word(self, word: str) -> Atom | None:
+        word = self.printed(word)
         size = self.size
         factor = self.stretch * self.tracking
         pieces: list[tuple[Font | None, int | str, float, float]] = []
@@ -389,12 +426,16 @@ class Builder:
         return Atom(Kind.WORD, width, 0.74 * size, 0.26 * size, draw)
 
     def cell_word(self, word: str) -> Atom | None:
-        """Katak daftar: har belgi o'z katagining o'rtasida."""
+        """Katak daftar: amal va harflar o'z katagining o'rtasida, son raqamlari esa yonma-yon."""
         cell = self.cell
         size = self.size
         pieces: list[tuple[str, float]] = []
         cells = 0
-        for ch in word:
+        for token in _NUMBER_OR_CHAR.findall(word):
+            if len(token) > 1:
+                cells += self._place_number(token, cells * cell, pieces)
+                continue
+            ch = self.printed(token, always=True)
             if self.resolve(ch) is None:
                 continue
             advance = self.char_advance(ch)
@@ -423,12 +464,36 @@ class Builder:
 
         return Atom(Kind.CELL, width, 0.74 * size, 0.26 * size, draw)
 
+    def _place_number(self, number: str, start: float, pieces: list[tuple[str, float]]) -> int:
+        """Ko'p xonali son: raqamlar bir-biriga yaqin, son o'z kataklari o'rtasida."""
+        cell = self.cell
+        slots: list[tuple[str, float, float]] = []
+        x = 0.0
+        for ch in number:
+            advance = self.char_advance(ch)
+            pitch = max(DIGIT_PITCH * cell, advance) if ch.isdigit() else MARK_PITCH * cell
+            slots.append((ch, x + (pitch - advance) / 2, pitch))
+            x += pitch
+        cells = number_span(x, cell)
+        shift = start + (cells * cell - x) / 2
+        pieces += [(ch, shift + offset) for ch, offset, _ in slots]
+        return cells
+
 
 def _draw_nothing(pen: Pen, x: float, baseline: float) -> None:
     return None
 
 
 # ---------------------------------------------------------------------------- katak daftar
+
+_NAME = re.compile(
+    r"(?<![\w'ʻʼ‘’`])(?:[A-Z]{2,4}(?=(?:ning|ni|ga|da|dan|li|lar\w*)?(?![\w'ʻʼ‘’`]))"
+    r"|[A-TV-Z](?![\w'ʻʼ‘’`.\-]))"
+)
+"""Matndagi nomlar: AB, ABC, ABning yoki yakka harf (`A nuqta`). «U» — olmosh, «A.» — ism bosh harfi."""
+
+_NUMBER_OR_CHAR = re.compile(r"\d+(?:[.,]\d+)*|.")
+_OPERATOR = re.compile(r"[+−=×·:÷<>≤≥≠]")
 
 _CELL_CHARS = re.compile(r"^[0-9a-zA-Z+\-−=×·:÷.,()<>%≤≥≠]+$")
 
@@ -453,7 +518,15 @@ def snap_to_cells(atoms: list[Atom], cell: float) -> list[Atom]:
 
     «125 + 37 = 162» ketma-ket kataklarga yoziladi; verguldan keyin — bitta bo'sh katak.
     Oddiy so'zlar tabiiy kengligida qoladi (so'zlar orasida ortiqcha keng joy qolmasin).
+    Gap ichidagi yolg'iz son («uzunligi 10 sm») ham so'zlar kabi yoziladi: katakka bog'lanmaydi.
     """
+    solid = [atom for atom in atoms if atom.kind != Kind.SPACE]
+    lone: dict[int, Atom] = {}
+    for i, atom in enumerate(solid):
+        around = {a.kind for a in (*solid[max(0, i - 1) : i], *solid[i + 1 : i + 2])}
+        if atom.plain is not None and Kind.WORD in around and not around & SNAPPED:
+            lone[id(atom)] = replace(atom.plain, start=atom.start)
+    atoms = [lone.get(id(atom), atom) for atom in atoms]
     out: list[Atom] = []
     for i, atom in enumerate(atoms):
         if atom.kind == Kind.SPACE:
@@ -461,6 +534,10 @@ def snap_to_cells(atoms: list[Atom], cell: float) -> list[Atom]:
             nxt = atoms[i + 1].kind if i + 1 < len(atoms) else None
             if prev in SNAPPED and nxt in SNAPPED:
                 out.append(replace(atom, width=cell if atom.after_comma else 0.0))
+                continue
+            if nxt in SNAPPED:
+                # Ifoda baribir keyingi katakdan boshlanadi — bo'shliq ikki marta qo'shilmasin.
+                out.append(replace(atom, width=atom.width * 0.4))
                 continue
             out.append(atom)
             continue
@@ -577,8 +654,12 @@ class Spacer:
 
     Qo'shni ikki qator orasida joy yetmasa (yuqoridagining pastki qismi + pastdagining
     yuqori qismi qator oralig'idan katta) — orasiga bo'sh qator qo'shiladi. Shunda kasr,
-    matritsa, limit va integral bir-biriga tegmaydi, oddiy matn esa zich qoladi.
+    matritsa, limit va integral bir-biriga tegmaydi. Oddiy matn esa harf yirik bo'lsa ham
+    har qatorga yoziladi: daftarda yirik yozgan odam ham chiziq tashlab ketmaydi.
     """
+
+    TEXT_ASCENT, TEXT_DESCENT = 0.66, 0.26
+    """Oddiy so'z qatordan (qator oralig'iga nisbatan) shundan ko'p joy so'ramaydi."""
 
     def __init__(self, line_gap: float) -> None:
         self.gap = line_gap
@@ -586,12 +667,15 @@ class Spacer:
         self._last: int | None = None
         self._last_descent = 0.0
 
+    def _claim(self, atom: Atom, extent: float, share: float) -> float:
+        return min(extent, share * self.gap) if atom.kind in (Kind.WORD, Kind.CELL) else extent
+
     def add(self, line: Line) -> None:
         if line.empty:
             self.lines.append(line)
             return
-        ascent = max((atom.ascent for _, atom in line.atoms), default=0.0)
-        descent = max((atom.descent for _, atom in line.atoms), default=0.0)
+        ascent = max(self._claim(atom, atom.ascent, self.TEXT_ASCENT) for _, atom in line.atoms)
+        descent = max(self._claim(atom, atom.descent, self.TEXT_DESCENT) for _, atom in line.atoms)
         if self._last is None:
             blanks = max(0, math.ceil((ascent - self.gap * 0.98) / self.gap))
         else:
@@ -604,6 +688,7 @@ class Spacer:
         self._last_descent = descent
 
 
+_LONG_CAPS = re.compile(r"[^\W\d_]{5,}")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _TABLE_RULE = re.compile(r"^[\s|:\-]+$")
 
@@ -650,7 +735,7 @@ def normalize(text: str) -> str:
 def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font | None) -> Layout:
     geo = geometry(style)
     builder = Builder(style, primary, secondary)
-    spacer = Spacer(style.line_gap)
+    spacer = Spacer(style.row_gap)
     all_lines = spacer.lines
 
     source = normalize(text)
@@ -670,6 +755,7 @@ def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font 
 
     for paragraph in source.split("\n"):
         start, offset = offset, offset + len(paragraph) + 1
+        builder.shouting = not any(ch.islower() for ch in paragraph) and bool(_LONG_CAPS.search(paragraph))
         if style.math and _TABLE_ROW.match(paragraph):
             if not _TABLE_RULE.match(paragraph):
                 table.append((start, paragraph.strip()[1:-1].split("|")))

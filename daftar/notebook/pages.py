@@ -15,6 +15,7 @@ from typing import Any
 import skia
 
 from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebook
+from daftar.engine.paper import Ruling, geometry, ruling
 from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
 from daftar.engine.style import PAGE_SIZES, Paper, PaperTones, format_for_paper
 from daftar.photo import Shot, Spread, book_look, photograph, shot_for
@@ -22,11 +23,11 @@ from daftar.store import Notebook, Prefs, side_style
 
 SCALE = 1.5
 """Toza varaq rasmining aniqligi (daftar beti 1506×1816 px)."""
-PHOTO_SCALE = 2.0
+PHOTO_SCALE = 2.5
 """Suratdagi bet aniqligi: egilib qayta o'lchanadi, shuning uchun zaxira bilan chiziladi."""
 NEIGHBOUR_SCALE = 1.5
 """Kadrga qisman tushadigan qo'shni bet."""
-PHOTO_SIDE = 1800
+PHOTO_SIDE = 2400
 """Suratning uzun tomoni (px)."""
 PDF_LIMIT = 45 * 1024 * 1024
 """Telegram bot 50 MB gacha fayl yubora oladi."""
@@ -93,6 +94,12 @@ def _back_of(notebook: Notebook, idx: int, prefs: Prefs) -> skia.Image | None:
     return render_side_image(side.text, style, 0.5)
 
 
+def _ruling_of(notebook: Notebook, idx: int, prefs: Prefs) -> Ruling:
+    side = notebook.sides[min(max(idx, 0), len(notebook.sides) - 1)] if notebook.sides else None
+    style = style_for(notebook, idx, side.style if side else None, prefs)
+    return ruling(geometry(style), style, verso=idx % 2 == 1)
+
+
 def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOTO_SIDE) -> skia.Image:
     """Shu bet ochiq turgan daftarning surati."""
     look, shot = book_look(notebook.id), shot_of(notebook, idx, prefs)
@@ -112,6 +119,8 @@ def side_photo(notebook: Notebook, idx: int, prefs: Prefs, long_side: int = PHOT
         sheets_right=notebook.sheets - turned,
         back_left=_back_of(notebook, left, prefs),
         back_right=_back_of(notebook, left + 1, prefs),
+        ruling_left=_ruling_of(notebook, left, prefs),
+        ruling_right=_ruling_of(notebook, left + 1, prefs),
     )
     return photograph(spread, look, shot, long_side)
 
@@ -148,10 +157,10 @@ def book_pdf(notebook: Notebook, prefs: Prefs) -> bytes:
     """Butun daftar. Surat ko'rinishida — har bet bitta surat, toza varaqda — vektor PDF."""
     if prefs.view == "photo" and notebook.sides:
         count = len(notebook.sides)
-        long_side, quality = (1500, 86) if count <= 60 else (1300, 78)
+        long_side, quality = (2200, 86) if count <= 60 else (1700, 80)
         images = _parallel(side_jpeg, [(notebook, i, prefs, long_side, quality) for i in range(count)])
         if sum(map(len, images)) > PDF_LIMIT:
-            images = _parallel(side_jpeg, [(notebook, i, prefs, 1000, 68) for i in range(count)])
+            images = _parallel(side_jpeg, [(notebook, i, prefs, 1200, 70) for i in range(count)])
         return images_pdf(images, title=notebook.title)
     parts = [(side.text, style_for(notebook, side.idx, side.style, prefs)) for side in notebook.sides]
     return render_pdf_parts(parts, title=notebook.title)

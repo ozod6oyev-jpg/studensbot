@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 import skia
 
+from daftar.engine.paper import Ruling
 from daftar.photo.look import RGB, BookLook, Shot
 from daftar.photo.texture import (
     SMOOTH,
@@ -27,7 +28,9 @@ from daftar.photo.texture import (
     to_image,
 )
 
-SUPERSAMPLE = 1.5
+SUPERSAMPLE = 1.25
+STAPLED_SHEETS = 60
+"""Bundan qalin daftarlar qisqichlanmaydi, tikiladi yoki yelimlanadi."""
 _COLS, _ROWS = 44, 30
 _LINEAR = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
 
@@ -54,6 +57,14 @@ class Spread:
     back_left: skia.Image | None = None
     back_right: skia.Image | None = None
     """Shu varaqlarning orqasidagi yozuv (oq fonda) — yupqa qog'ozdan ozgina bilinib turadi."""
+    ruling_left: Ruling | None = None
+    ruling_right: Ruling | None = None
+    """Bosma chiziqlar: ostidagi varaqlarning chetida ham ko'rinadi."""
+
+    @property
+    def middle(self) -> bool:
+        """Daftarning qoq o'rtasi: ikki bet — bitta butun varaq, buklamasida temir qisqichlar."""
+        return self.sheets_left == self.sheets_right > 0 and self.left is not None and self.right is not None
 
 
 def _above_table(z: np.ndarray) -> np.ndarray:
@@ -98,7 +109,9 @@ class Surface:
     def _profile(self, s: np.ndarray) -> np.ndarray:
         if self.flat:
             return np.zeros_like(s)
-        rise = self.stack * (1 - np.exp(-s / (self.stack * 1.4 + 22)))
+        # Buklama eng past joy: bet unga silliq qayrilib kiradi.
+        climb = self.stack + self.look.dip
+        rise = climb * (1 - np.exp(-s / (climb * 1.5 + 18)))
         t = s / (self.look.curl_at * self.width)
         return rise + self.look.curl * t * np.exp(1 - t)
 
@@ -133,11 +146,13 @@ class Surface:
         normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
         normal *= np.sign(normal[..., 2:])
         facing = normal @ (light / light[2])
-        shade = 0.94 * (1 + contrast * (facing - 1))
         if self.stack >= 0:
-            # Buklama ichiga yorug'lik kam tushadi.
+            # Buklama ichida ikki bet bir-birini yoritadi: soya yumshoq, faqat eng tubi ozgina to'q.
             s = u * self.width
-            shade = shade - 0.20 * np.exp(-s / 13) - 0.10 * np.exp(-s / 62)
+            contrast = contrast * (1 - 0.5 * np.exp(-s / 110))
+            shade = 0.94 * (1 + contrast * (facing - 1)) - 0.05 * np.exp(-s / 5) - 0.035 * np.exp(-s / 38)
+        else:
+            shade = 0.94 * (1 + contrast * (facing - 1))
         return np.clip(shade, 0.35, 1.0)
 
 
@@ -288,27 +303,81 @@ def _draw_stack(
     look: BookLook,
     sheets: int,
     rng: np.random.Generator,
+    ruling: Ruling | None,
+    reach: float,
 ) -> None:
-    """Bet ostidagi varaqlar: chetlari yoyilgan qatlamlar — daftar qalinligi shundan seziladi."""
+    """Bet ostidagi varaqlar: chetlari yoyilgan qatlamlar — daftar qalinligi shundan seziladi.
+
+    Chiziqlar varaqning chetigacha bosiladi, shuning uchun har qatlam chetida ularning xira davomi bor.
+    """
     if sheets <= 0:
         return
     layers = min(18, max(2, round(2 + sheets * 0.34)))
-    fan = look.fan * (3.0 + 0.16 * sheets)
+    # Pastki varaqlar muqova chetigacha pog'ona-pog'ona chiqib turadi.
+    outer = abs(float(surface.at(np.ones(1), np.full(1, 0.5), surface.stack, 0.0, 0.25)[0, 0]))
+    room = max(2.0, reach - outer)
+    fan = room if sheets >= 4 else min(room, look.fan * (2.5 + sheets))
     edge = skia.Paint(
-        AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, camera.scale * 0.8)
+        AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.7, camera.scale * 0.55)
     )
     for i in range(layers):
         part = 1 - i / layers
+        lag = part ** (0.7 + 0.5 * look.fan)
         path = _path(
             camera.project(
-                _outline(surface, surface.stack * part, fan * part + rng.uniform(-0.9, 0.9), loose=0.25)
+                _outline(surface, surface.stack * part, fan * lag + rng.uniform(-0.6, 0.6), loose=0.25)
             )
         )
         canvas.drawPath(
             path, skia.Paint(AntiAlias=True, Color=_rgb(look.tones.paper, rng.uniform(0.84, 0.94)))
         )
-        edge.setColor(_rgb(look.tones.paper, rng.uniform(0.66, 0.80)))
+        edge.setColor(_rgb(look.tones.paper, rng.uniform(0.68, 0.80)))
         canvas.drawPath(path, edge)
+        if ruling is not None:
+            shape = (surface.stack * part, fan * lag, float(rng.uniform(-0.5, 0.5)))
+            _draw_ruling_edge(canvas, camera, surface, look, ruling, shape)
+
+
+def _draw_ruling_edge(
+    canvas: skia.Canvas,
+    camera: Camera,
+    surface: Surface,
+    look: BookLook,
+    ruling: Ruling,
+    layer: tuple[float, float, float],
+) -> None:
+    """Bitta qatlam chetidagi bosma chiziqlar: gorizontallari yon chetda, tiklari pastki chetda."""
+    drop, outset, slip = layer
+    tones = look.tones
+    grid = bool(ruling.columns)
+
+    def strip(positions: tuple[float, ...], down: bool) -> skia.Path:
+        path = skia.Path()
+        if not positions:
+            return path
+        at = np.array(positions)
+        if down:
+            u = (at if surface.side > 0 else surface.width - at) / surface.width
+            ends = [surface.at(u, np.full_like(u, v), drop, outset, 0.25) for v in (0.975, 1.0)]
+        else:
+            v = (at + slip) / surface.height
+            ends = [surface.at(np.full_like(v, u), v, drop, outset, 0.25) for u in (0.97, 1.0)]
+        for a, b in zip(*(camera.project(end) for end in ends), strict=True):
+            path.moveTo(float(a[0]), float(a[1]))
+            path.lineTo(float(b[0]), float(b[1]))
+        return path
+
+    def ink(color: RGB, alpha: float, width: float) -> skia.Paint:
+        alpha = min(1.0, alpha * tones.strength)
+        paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width * camera.scale)
+        paint.setColor(skia.Color(*(round(c * 0.86) for c in color), round(255 * alpha)))
+        return paint
+
+    printed = ink(tones.grid, 0.34, 1.0) if grid else ink(tones.rule, 0.5, 1.8)
+    canvas.drawPath(strip(ruling.rows, False), printed)
+    canvas.drawPath(strip(ruling.columns, True), printed)
+    if ruling.margin is not None:
+        canvas.drawPath(strip((ruling.margin,), True), ink(tones.margin, 0.4, 1.5))
 
 
 def _frame(shot: Shot, spread: Spread, camera: Camera, long_side: int) -> tuple[int, int]:
@@ -428,30 +497,112 @@ def _draw_book(
     edge = board + np.array([rng.uniform(-1.4, 1.4), rng.uniform(1.6, 3.4), 0.0])
     canvas.drawPath(_path(camera.project(edge)), skia.Paint(AntiAlias=True, Color=_rgb(look.cover, 0.82)))
     canvas.drawPath(lying, skia.Paint(AntiAlias=True, Color=_rgb(look.board, 0.92)))
-    for sign, page, back, sheets in (
-        (-1, spread.left, spread.back_left, spread.sheets_left),
-        (1, spread.right, spread.back_right, spread.sheets_right),
+    leaves: list[tuple[Surface, skia.Image | None, skia.Image | None]] = []
+    for sign, page, back, sheets, ruling in (
+        (-1, spread.left, spread.back_left, spread.sheets_left, spread.ruling_left),
+        (1, spread.right, spread.back_right, spread.sheets_right, spread.ruling_right),
     ):
         flat = page is None
-        stack = 0.0 if flat else 2.5 + 0.44 * sheets
-        sheet = Surface(sign, spread.page_size, look, stack, rng, flat)
+        sheet = Surface(sign, spread.page_size, look, 0.0 if flat else 2.5 + 0.44 * sheets, rng, flat)
+        if not flat:
+            _draw_stack(canvas, camera, sheet, look, sheets, rng, ruling, page_w + rim * 0.3)
+            shadow(_path(camera.project(_outline(sheet))), 2.5, 3.5, 60)
+        leaves.append((sheet, page, back))
+    # Betlar soyalardan keyin: biri ikkinchisiga buklama bo'ylab qora soya tashlamaydi.
+    for sheet, page, back in leaves:
         if page is None:
             blank = skia.Surface(page_w, page_h)
             blank.getCanvas().clear(_rgb(look.board))
             page = blank.makeImageSnapshot()
-        else:
-            _draw_stack(canvas, camera, sheet, look, sheets, rng)
-            shadow(_path(camera.project(_outline(sheet))), 2.5, 3.5, 60)
         _draw_page(canvas, camera, sheet, _finished_page(page, back, sheet, look, light, contrast, rng))
-        if not flat:
+        if not sheet.flat:
             _draw_edge(canvas, camera, sheet)
+    _draw_fold(canvas, camera, leaves[1][0] if spread.right is not None else leaves[0][0], spread.middle, rng)
+    if spread.middle and total <= STAPLED_SHEETS:
+        _draw_staples(canvas, camera, leaves[1][0], light, rng)
+
+
+def _draw_fold(
+    canvas: skia.Canvas, camera: Camera, sheet: Surface, middle: bool, rng: np.random.Generator
+) -> None:
+    """Buklama chizig'i: o'rta varaqda — qog'ozdagi ezilgan iz, boshqa joyda — ikki bet tutashgan tirqish."""
+    v = np.linspace(0, 1, 90)
+    spine = sheet.at(np.zeros_like(v), v)
+    spine[:, 0] = np.convolve(rng.normal(0, 0.5, len(v) + 8), np.ones(9) / 9, "valid")
+    points = camera.project(spine)
+    scale = camera.scale
+
+    def trace(width: float, color: int, blur: float = 0.0, aside: float = 0.0) -> None:
+        paint = skia.Paint(
+            AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width * scale, Color=color
+        )
+        if blur:
+            paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, blur * scale))
+        path = skia.Path()
+        path.addPoly([skia.Point(float(x + aside * scale), float(y)) for x, y in points], False)
+        canvas.drawPath(path, paint)
+
+    if not middle:
+        trace(5.0, skia.Color(60, 50, 40, 46), blur=2.4)
+        trace(1.3, skia.Color(58, 50, 42, 120))
+        return
+    trace(3.4, skia.Color(70, 60, 48, 34), blur=1.6)
+    trace(1.0, skia.Color(255, 253, 248, 90), aside=1.1)
+    # Ezilgan iz bir tekis emas: goh bilinadi, goh deyarli yo'qoladi.
+    crease = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=1.0 * scale)
+    strength = np.interp(
+        np.arange(len(v)), np.arange(0, len(v) + 9, 9), rng.uniform(45, 105, len(v) // 9 + 1)
+    )
+    for (ax, ay), (bx, by), alpha in zip(points[:-1], points[1:], strength[:-1], strict=True):
+        crease.setColor(skia.Color(84, 74, 62, int(alpha)))
+        canvas.drawLine(float(ax), float(ay), float(bx), float(by), crease)
+
+
+def _draw_staples(
+    canvas: skia.Canvas, camera: Camera, sheet: Surface, light: np.ndarray, rng: np.random.Generator
+) -> None:
+    """O'rta varaqdagi ikkita temir qisqich: oyoqchalari ichkariga bukilgan, uchlari bir-biriga qaragan."""
+    scale = camera.scale
+    mm = sheet.height / 205
+    glow = light[:2] / max(1e-6, float(np.linalg.norm(light[:2])))
+
+    def stroke(
+        a: np.ndarray, b: np.ndarray, width: float, color: int, aside: float = 0.0, blur: float = 0.0
+    ) -> None:
+        paint = skia.Paint(
+            AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width * mm * scale, Color=color
+        )
+        paint.setStrokeCap(skia.Paint.kRound_Cap)
+        if blur:
+            paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, blur * mm * scale))
+        dx, dy = (float(g * aside * mm * scale) for g in glow)
+        canvas.drawLine(float(a[0]) + dx, float(a[1]) + dy, float(b[0]) + dx, float(b[1]) + dy, paint)
+
+    ground = float(sheet.at(np.zeros(1), np.zeros(1))[0, 2])
+    lean = rng.uniform(-0.25, 0.25)
+    for place in (0.235, 0.765):
+        center = (place + rng.uniform(-0.008, 0.008)) * sheet.height
+        for sign in (-1, 1):
+            hole = np.array([lean * mm, center + sign * 6.0 * mm, ground])
+            tip = np.array(
+                [rng.uniform(-0.55, 0.55) * mm, center + sign * rng.uniform(0.3, 1.5) * mm, ground + 2.5]
+            )
+            a, b = camera.project(np.stack([hole, tip]))
+            stroke(a, a, 1.5, skia.Color(50, 42, 34, 95), blur=0.35)  # sim qog'ozni ezib kirgan joy
+            stroke(a, b, 0.7, skia.Color(40, 34, 28, 120), aside=-0.42, blur=0.28)
+            stroke(a, b, 0.62, skia.Color(112, 112, 116))
+            stroke(a, b, 0.42, skia.Color(168, 169, 173), aside=0.05)
+            stroke(a, b, 0.14, skia.Color(238, 239, 242), aside=0.12)
 
 
 def _draw_edge(canvas: skia.Canvas, camera: Camera, sheet: Surface) -> None:
-    """Qog'oz qirrasi — zo'rg'a bilinadigan chiziq."""
+    """Qog'oz qirrasi — zo'rg'a bilinadigan chiziq (buklama tomonida yo'q)."""
     line = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, Color=skia.Color(110, 102, 88, 60))
     line.setStrokeWidth(0.8 * camera.scale)
-    canvas.drawPath(_path(camera.project(_outline(sheet))), line)
+    path = skia.Path()
+    points = camera.project(_outline(sheet))
+    path.addPoly([skia.Point(float(x), float(y)) for x, y in points], sheet.stack < 0)
+    canvas.drawPath(path, line)
 
 
 def _loose_sheet(

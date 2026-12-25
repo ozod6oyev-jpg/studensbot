@@ -75,7 +75,7 @@ def test_prefs_are_sanitized(store: Store):
     )
     assert (bad.ink, bad.font, bad.font_size, bad.wobble, bad.send_as) == (
         "blue",
-        "caveat",
+        "husnixat",
         52.0,
         0.55,
         "photo",

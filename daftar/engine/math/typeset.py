@@ -125,6 +125,29 @@ class GlyphSource(Protocol):
 
     def has(self, ch: str) -> bool: ...
 
+    def printed(self, text: str, always: bool = False) -> str:
+        """Nomlar (AB, ABC) bosma harfda; `always` — hamma bosh harf (formula va shakl belgilari)."""
+        ...
+
+
+def is_digit(node: Node) -> bool:
+    return isinstance(node, Sym) and node.ch.isdigit()
+
+
+def is_capital(node: Node) -> bool:
+    return isinstance(node, Sym) and "A" <= node.ch <= "Z"
+
+
+DIGIT_PITCH = 0.64
+"""Katak daftarda sonning qo'shni raqamlari orasi (katakda): raqamlar yaqin, son yaxlit ko'rinadi."""
+MARK_PITCH = 0.3
+"""O'nli vergul yoki nuqtaning kengligi (katakda)."""
+
+
+def number_span(width: float, cell: float) -> int:
+    """Shu kenglikdagi son nechta katakni egallaydi (ikki yonida ozgina ochiq joy qoladi)."""
+    return max(1, math.ceil(width / cell + 0.2 - 1e-6))
+
 
 # ---------------------------------------------------------------------------- bo'shliqlar
 
@@ -211,6 +234,7 @@ class Typesetter:
         ruled_pitch: float = 0.0,
         ruled_offset: float = 0.0,
         warnings: dict[str, None] | None = None,
+        nib: float = 0.0,
     ) -> None:
         self.glyphs = glyphs
         self.S = size
@@ -223,7 +247,7 @@ class Typesetter:
         self.axis_em = self._axis()
         self.x_height_em = self._extent("x", 0.45)
         self.digit_em = self._extent("8", 0.68)
-        self.rule = max(1.4, 0.055 * size)
+        self.rule = max(1.2, nib * 1.1 * size) if nib else max(1.4, 0.055 * size)
 
     # -- shrift o'lchamlari
 
@@ -283,6 +307,7 @@ class Typesetter:
         return Box()
 
     def symbol(self, ch: str, ctx: Context) -> Box:
+        ch = self.glyphs.printed(ch, always=True)
         measured = self.glyphs.measure(ch)
         if measured is None:
             return Box()
@@ -299,6 +324,7 @@ class Typesetter:
     def text(self, text: str, ctx: Context) -> Box:
         if not text:
             return Box()
+        text = self.glyphs.printed(text)
         measured = self.glyphs.measure(text)
         if measured is None:
             return Box()
@@ -345,7 +371,19 @@ class Typesetter:
         out = Box()
         x = 0.0
         previous: Node | None = None
-        for node, box, cls in zip(nodes, boxes, classes, strict=True):
+        skip = 0
+        for index, (node, box, cls) in enumerate(zip(nodes, boxes, classes, strict=True)):
+            if index < skip:
+                continue
+            if is_digit(node) or is_capital(node):
+                skip = self._group_end(nodes, classes, index)
+                number = self._group(nodes[index:skip], boxes[index:skip])
+                out.add(number, x)
+                out.height = max(out.height, number.height)
+                out.depth = max(out.depth, number.depth)
+                x += number.width
+                previous = nodes[skip - 1]
+                continue
             if isinstance(node, Space):
                 if node.em >= 0.9:
                     x += cell * round(node.em)
@@ -368,6 +406,45 @@ class Typesetter:
             out.depth = max(out.depth, box.depth)
             x += width
         out.width = x
+        return out
+
+    @staticmethod
+    def _group_end(nodes: list[Node], classes: list[Cls], start: int) -> int:
+        """Birga yoziladigan bo'lak qayerda tugaydi: son (12,5; 10²) yoki nom (AB, BC²)."""
+        same = is_digit if is_digit(nodes[start]) else is_capital
+        i = start + 1
+        while i < len(nodes):
+            node = nodes[i]
+            mark = (
+                isinstance(node, Sym) and node.ch in ".," and classes[i] == Cls.ORD and is_digit(nodes[i - 1])
+            )
+            if isinstance(node, Scripts) and same(node.base):
+                return i + 1
+            if not same(node) and not mark:
+                break
+            i += 1
+        return i
+
+    def _group(self, nodes: list[Node], boxes: list[Box]) -> Box:
+        """Katak daftardagi bitta son yoki nom: belgilari yonma-yon, o'zi kataklar o'rtasida."""
+        cell = self.cell
+        out = Box()
+        x = 0.0
+        for node, box in zip(nodes, boxes, strict=True):
+            base = self.node(node.base, Context(self.S)).width if isinstance(node, Scripts) else box.width
+            if is_capital(nodes[0]):
+                pitch = base
+            elif isinstance(node, Sym) and not is_digit(node):
+                pitch = MARK_PITCH * cell
+            else:
+                pitch = max(DIGIT_PITCH * cell, base)
+            out.add(box, x + (pitch - base) / 2)
+            out.height = max(out.height, box.height)
+            out.depth = max(out.depth, box.depth)
+            x += max(pitch, (pitch - base) / 2 + box.width)
+        out.width = (max(1, math.ceil(x / cell - 0.12)) if len(nodes) == 1 else number_span(x, cell)) * cell
+        shift = (out.width - x) / 2
+        out.prims = [_moved(p, shift, 0.0) for p in out.prims]
         return out
 
     # -- daraja va indeks
@@ -676,20 +753,24 @@ class Typesetter:
         heights = [max(c.height for c in row) for row in cells]
         depths = [max(c.depth for c in row) for row in cells]
 
+        extents = [h + d for h, d in zip(heights, depths, strict=True)]
+        # `line` — qog'oz chiziqlari orasi: jadval chiziqlari daftar chizig'i ustidan yuradi.
+        line, below = 0.0, 0.0
         if grid:
-            unit = self.cell
-            col_w = [math.ceil(w / unit - 0.1) * unit for w in col_w]
-            pitch, bottom0 = 2 * unit, 0.0
+            line = 2 * self.cell
+            col_w = [math.ceil(w / self.cell - 0.1) * self.cell for w in col_w]
         elif self.ruled_pitch > 0:
-            natural = max(h + d for h, d in zip(heights, depths, strict=True)) + 0.35 * size
-            pitch = math.ceil(natural / self.ruled_pitch - 0.05) * self.ruled_pitch
-            bottom0 = self.ruled_offset
+            line, below = self.ruled_pitch, self.ruled_offset
+        if line > 0:
+            # Oddiy yozuv bitta oraliqqa sig'adi; faqat baland ifoda (kasr) turgan qator kengayadi.
+            pitches = [max(1, math.ceil((e + 0.06 * size) / line - 0.05)) * line for e in extents]
         else:
-            pitch = max(h + d for h, d in zip(heights, depths, strict=True)) + 0.5 * size
-            bottom0 = max(depths[0], 0.25 * size) + 0.2 * size
+            pitches = [max(extents) + 0.5 * size] * n_rows
+            below = max(depths[0], 0.25 * size) + 0.2 * size
 
-        # Qator r: [bottom0 + (r-1)·pitch, bottom0 + r·pitch]; yozuv shu oraliq o'rtasida.
-        edges_y = [bottom0 + (r - 1) * pitch for r in range(n_rows + 1)]
+        edges_y = [below - pitches[0]]
+        for pitch in pitches:
+            edges_y.append(edges_y[-1] + pitch)
         edges_x = [0.0]
         for w in col_w:
             edges_x.append(edges_x[-1] + w)
@@ -698,6 +779,11 @@ class Typesetter:
         for r in range(n_rows):
             center = (edges_y[r] + edges_y[r + 1]) / 2
             baseline = center + (heights[r] - depths[r]) / 2
+            if pitches[r] > line > 0:
+                # Baland qator ichidan qog'oz chizig'i o'tadi: yozuv uning ustida turadi.
+                on_rule = round(baseline / line) * line
+                if on_rule - heights[r] >= edges_y[r] and on_rule + depths[r] <= edges_y[r + 1]:
+                    baseline = on_rule
             for c in range(n_cols):
                 box = cells[r][c]
                 align = node.align[c] if c < len(node.align) else "c"
@@ -712,14 +798,14 @@ class Typesetter:
 
         width = edges_x[-1]
         hlines = node.hlines or ({0, n_rows} if node.vlines else set())
-        line = self.rule * 0.9
+        pencil = self.rule * 0.9
         for r in sorted(hlines):
             y = edges_y[min(r, n_rows)]
-            out.prims.append(Rule(0.0, y, width, y, line, drawing=True))
+            out.prims.append(Rule(0.0, y, width, y, pencil, drawing=True))
         for c in sorted(node.vlines):
             xv = edges_x[min(c, n_cols)]
-            out.prims.append(Rule(xv, edges_y[0], xv, edges_y[-1], line, drawing=True))
-        out.width = width + 0.1 * size
+            out.prims.append(Rule(xv, edges_y[0], xv, edges_y[-1], pencil, drawing=True))
+        out.width = width if grid else width + 0.1 * size
         out.height = -edges_y[0]
         out.depth = edges_y[-1]
         return out

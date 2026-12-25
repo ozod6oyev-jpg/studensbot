@@ -156,7 +156,8 @@ def settings_text(prefs: Prefs) -> str:
             "",
             f"• Siyoh: {INKS[prefs.ink].label}",
             f"• Shrift: {font.family if font else prefs.font} — {category}",
-            f"• O'lcham: {prefs.font_size:g}px • Qator oralig'i: {prefs.line_gap:g}px",
+            f"• O'lcham: {prefs.font_size:g}px",
+            f"• Qator oralig'i (katak va toza varaqda): {prefs.line_gap:g}px",
             f"• Qo'l tebranishi: {nearest(WOBBLES, prefs.wobble)}",
             f"• Matematika: {'yoniq' if prefs.math else 'o`chiq'} • Yuborish: "
             + ("fayl" if prefs.send_as == "file" else "rasm"),
@@ -391,7 +392,8 @@ def font_keyboard(prefs: Prefs, page: int) -> InlineKeyboardMarkup:
 SUBMENU_TEXT = {
     "ink": "🖋 Siyoh rangini tanlang:",
     "size": "🔠 Harf o'lchamini tanlang (px):",
-    "gap": "📏 Qatorlar oralig'ini tanlang:",
+    "gap": "📏 Katak daftar va toza varaq uchun qatorlar oralig'ini tanlang.\n"
+    "Yo'l-yo'l daftarda chiziqlar tayyor: betda 23 ta, orasi 8 mm.",
     "wobble": "〰️ Qo'l tebranishi — yozuv qanchalik «jonli» bo'lsin:",
     "light": "💡 Surat qachon olingandek bo'lsin? Avto — daftar va kunga qarab o'zi tanlaydi:",
 }

@@ -71,6 +71,14 @@ PAGE_SIZES: dict[PageFormat, tuple[int, int]] = {
     PageFormat.STRIP: (900, 240),
 }
 
+MM = PAGE_SIZES[PageFormat.NOTEBOOK][0] / 170
+"""Maktab daftari betida 1 mm necha piksel."""
+RULE_COUNT = 23
+RULE_PITCH = 8 * MM
+RULE_TOP = 16 * MM
+"""Yo'l-yo'l maktab daftari (GOST 12063-89, 1-tur): 23 chiziq, orasi 8 mm, birinchisi
+yuqoridan 16 mm da; pastda 13 mm qoladi (16 + 22·8 + 13 = 205 mm)."""
+
 RANGES = {
     "font_size": (26.0, 52.0),
     "line_gap": (40.0, 80.0),
@@ -141,6 +149,16 @@ class NotebookStyle:
     @property
     def page_size(self) -> tuple[int, int]:
         return PAGE_SIZES.get(self.page_format, PAGE_SIZES[PageFormat.A4])
+
+    @property
+    def school_ruled(self) -> bool:
+        """Chiziqlari bosmaxonada chizilgan yo'l-yo'l daftar beti: oraliq sozlamaga bog'liq emas."""
+        return self.paper == Paper.LINED and self.page_format == PageFormat.NOTEBOOK
+
+    @property
+    def row_gap(self) -> float:
+        """Yozuv qatorlari orasidagi haqiqiy masofa (px)."""
+        return RULE_PITCH if self.school_ruled else self.line_gap
 
     @property
     def grid_cell(self) -> float:

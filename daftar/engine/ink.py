@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import numpy as np
 import skia
 
 from daftar.engine.fonts import Font
@@ -27,6 +28,24 @@ from daftar.engine.symbols import SYMBOLS, Stroke
 
 CONNECTED_CATEGORIES = frozenset({"kursiv", "ozbek"})
 """Harflari bir-biriga ulanadigan (yozma) shrift toifalari."""
+
+
+GRAPHITE_DENSITY = 3.4
+"""Qalam izining 1 px² yuzasiga tushadigan grafit zarralari soni."""
+GRAPHITE_GRAINS = (0.42, 0.62, 0.9)
+"""Zarralar diametri (varaq pikselida, 1 px ≈ 0,17 mm)."""
+
+
+def _resampled(points: np.ndarray, smooth: bool) -> np.ndarray:
+    """Nuqtalar orqali o'tgan chiziq — bir tekis, ~1,5 px qadam bilan."""
+    if smooth:
+        for _ in range(3):  # burchaklar kesib tekislanadi (Chaykin), uchlari joyida qoladi
+            a, b = points[:-1], points[1:]
+            middle = np.stack([a * 0.75 + b * 0.25, a * 0.25 + b * 0.75], axis=1).reshape(-1, 2)
+            points = np.concatenate([points[:1], middle[1:-1], points[-1:]])
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+    t = np.linspace(0, s[-1], max(3, round(s[-1] / 1.5) + 1))
+    return np.stack([np.interp(t, s, points[:, 0]), np.interp(t, s, points[:, 1])], axis=1)
 
 
 @dataclass(frozen=True)
@@ -82,14 +101,117 @@ class Pen:
             self._in_pencil = False
 
     def _draw_stroke(self, path: skia.Path, width: float, strength: float) -> None:
-        """Bitta harakat. Qalam izi yumshoq: och keng iz ustidan ingichka quyuq iz."""
+        """Bitta harakat: ruchkada — tekis siyoh, qalamda — grafit izi."""
         if self._in_pencil:
-            self.canvas.drawPath(path, self._stroke_paint(width * 1.15, strength * 0.5))
-            ghost = skia.Path(path)
-            ghost.offset(self.rng.signed() * 0.35, self.rng.signed() * 0.35)
-            self.canvas.drawPath(ghost, self._stroke_paint(width * 0.6, strength * 0.82))
+            measure = skia.PathMeasure(path, False)
+            steps = max(2, round(measure.getLength() / 1.5))
+            spots = [measure.getPosTan(measure.getLength() * i / steps)[0] for i in range(steps + 1)]
+            self._graphite(np.array([(p.x(), p.y()) for p in spots]), width, strength)
             return
         self.canvas.drawPath(path, self._stroke_paint(width, strength))
+
+    def _graphite(self, points: np.ndarray, width: float, strength: float) -> None:
+        """Grafit izi: qog'oz g'adir-budiriga ilashgan mayda zarralar, chetlari yumshoq, bosimi o'zgaruvchan."""
+        noise = np.random.default_rng(int(self.rng.next() * 2**32))
+        path = skia.Path()
+        path.addPoly([skia.Point(float(x), float(y)) for x, y in points], False)
+        self.canvas.drawPath(path, self._stroke_paint(width * 0.95, strength * 0.3))
+        self.canvas.drawPath(path, self._stroke_paint(width * 0.5, strength * 0.46))
+
+        steps = np.hypot(*np.diff(points, axis=0).T)
+        along = np.concatenate([[0.0], np.cumsum(steps)])
+        length = float(along[-1])
+        if length <= 0:
+            return
+        count = max(8, round(length * width * GRAPHITE_DENSITY))
+        s = noise.uniform(0, length, count)
+        across = np.clip(noise.normal(0, 0.27, count), -0.62, 0.62)
+        x, y = np.interp(s, along, points[:, 0]), np.interp(s, along, points[:, 1])
+        ahead = np.clip(s + 1.0, 0, length)
+        behind = np.clip(s - 1.0, 0, length)
+        tx = np.interp(ahead, along, points[:, 0]) - np.interp(behind, along, points[:, 0])
+        ty = np.interp(ahead, along, points[:, 1]) - np.interp(behind, along, points[:, 1])
+        norm = np.hypot(tx, ty) + 1e-9
+        x, y = x - ty / norm * across * width, y + tx / norm * across * width
+        # Bosim chiziq bo'ylab sekin o'zgaradi, oxirida qo'l ko'tariladi.
+        knots = np.linspace(0, length, max(3, round(length / 16)))
+        press = np.interp(s, knots, noise.uniform(0.62, 1.0, len(knots)))
+        press *= 1 - 0.35 * np.clip((s - length + 12) / 12, 0, 1) * (length > 30)
+        dark = press * (1 - 0.7 * np.abs(across)) * noise.uniform(0.7, 1.12, count) * strength
+        level = np.clip(np.round(dark * 6), 2, 6).astype(int)
+        coarse = noise.integers(0, len(GRAPHITE_GRAINS), count)
+        for i, grain in enumerate(GRAPHITE_GRAINS):
+            for shade in range(2, 7):
+                chosen = (coarse == i) & (level == shade)
+                if not chosen.any():
+                    continue
+                spots = [
+                    skia.Point(px, py) for px, py in zip(x[chosen].tolist(), y[chosen].tolist(), strict=True)
+                ]
+                self.canvas.drawPoints(
+                    skia.Canvas.kPoints_PointMode, spots, self._stroke_paint(grain, shade / 6)
+                )
+
+    def sketch(self, points: list[tuple[float, float]], width: float) -> None:
+        """Chizma chizig'i (jadval, shakl, grafik): qo'lda, chizg'ichsiz tortilgan.
+
+        Yozuv kabi siljimaydi — qo'l qog'ozdagi chiziq ustidan yuradi, faqat undan goh u, goh bu
+        tomonga ozgina chiqib turadi. Uzun chiziq ba'zan ikki harakatda tortiladi.
+        """
+        rng = self.rng
+        line = _resampled(np.array(points, dtype=float), smooth=len(points) > 2)
+        length = float(np.hypot(*np.diff(line, axis=0).T).sum())
+        with self.pencil():
+            if length < 4:
+                path = skia.Path()
+                path.addPoly([skia.Point(float(x), float(y)) for x, y in line], False)
+                self.canvas.drawPath(path, self._stroke_paint(width, 0.9))
+                return
+            hand = 0.25 + 1.35 * self.wobble
+            dx, dy = np.abs(line[-1] - line[0])
+            if len(points) > 2:
+                sway = min(1.7, length * 0.006)
+            elif min(dx, dy) < 0.5:
+                sway = min(1.15, 0.1 + length * 0.008)  # qog'oz chizig'i qo'lga yo'l ko'rsatadi
+            else:
+                sway = min(1.7, 0.1 + length * 0.008)
+            pieces = [(0.0, 1.0)]
+            if len(points) == 2 and length > 230 and rng.next() < 0.55:
+                joint = rng.range(0.38, 0.66)
+                pieces = [(0.0, joint), (joint - rng.range(3, 9) / length, 1.0)]
+            drawn = self._by_hand(line, sway * hand, overshoot=len(points) == 2 and length > 30)
+            for start, end in pieces:
+                stroke = drawn[round(start * (len(line) - 1)) : round(end * (len(line) - 1)) + 1]
+                if start > 0:
+                    stroke = stroke + (rng.signed() * 0.45, rng.signed() * 0.45)
+                strength = 1 - rng.next() * self.wobble * 0.22
+                if self._in_pencil:
+                    self._graphite(stroke, width, strength)
+                    continue
+                path = skia.Path()
+                path.addPoly([skia.Point(float(x), float(y)) for x, y in stroke], False)
+                self.canvas.drawPath(path, self._stroke_paint(width, strength))
+
+    def _by_hand(self, line: np.ndarray, sway: float, overshoot: bool) -> np.ndarray:
+        """Ideal chiziqni qo'l harakatiga aylantiradi: sekin og'ish, mayda titrash, uchlari noaniq."""
+        rng = self.rng
+        steps = np.hypot(*np.diff(line, axis=0).T)
+        s = np.concatenate([[0.0], np.cumsum(steps)])
+        length = max(float(s[-1]), 1e-6)
+        tangent = np.gradient(line, axis=0)
+        tangent /= np.hypot(*tangent.T)[:, None] + 1e-9
+        normal = np.stack([-tangent[:, 1], tangent[:, 0]], axis=1)
+        off = rng.signed() * sway * 0.35 + rng.signed() * sway * 0.9 * (s / length - 0.5)
+        for share, wave in ((0.7, min(800.0, length * rng.range(1.0, 2.0))), (0.13, rng.range(60, 130))):
+            off = off + sway * share * np.sin(s / wave * math.tau + rng.range(0, math.tau))
+        tremor = min(0.2, sway * 0.2)
+        off = off + tremor * np.sin(s / rng.range(9, 15) * math.tau + 2 * np.sin(s / 31 + rng.next() * 6))
+        out = line + normal * off[:, None]
+        if overshoot:
+            reach = self.wobble * 4.2
+            out[0] -= tangent[0] * rng.range(-0.35, 1.0) * reach
+            out[-1] += tangent[-1] * rng.range(-0.3, 1.0) * reach
+        return out
 
     # ------------------------------------------------------------------ qator
 

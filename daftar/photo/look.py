@@ -45,6 +45,8 @@ class BookLook:
     """Muqovaning ichki tomoni."""
     curl: float
     """Betlarning buklama yonidagi ko'tarilishi (varaq pikseli)."""
+    dip: float
+    """Buklama betlardan qancha chuqurda (varaq pikseli)."""
     curl_at: float
     """Eng baland joy buklamadan qancha uzoqda (bet kengligi ulushi)."""
     wear: float
@@ -103,6 +105,7 @@ def book_look(book_id: str) -> BookLook:
         wear=rng.uniform(0.55, 1.25),
         thinness=rng.uniform(0.5, 1.2),
         fan=rng.uniform(0.6, 1.4),
+        dip=rng.uniform(11, 19),
     )
 
 

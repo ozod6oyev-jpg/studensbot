@@ -61,7 +61,33 @@ class Sketch:
     size: float
     unit: float
     """Katak o'lchami — shakllar shunga karrali."""
+    ruled: float = 0.0
+    """Yo'l-yo'l daftarda chiziqlar orasi (0 — katak yoki toza qog'oz)."""
     prims: list = field(default_factory=list)
+
+    @property
+    def row(self) -> float:
+        """Qog'ozdagi gorizontal chiziqlar orasi: shakl asoslari shu chiziqlar ustiga tushadi."""
+        return self.ruled or self.unit
+
+    def fit(self, points: list[Point], cols: float = 9, rows: float = 6) -> list[Point]:
+        """Shaklni kerakli o'lchamga keltiradi: tomonlari imkon qadar qog'oz chiziqlari ustidan o'tadi."""
+        xs, ys = [x for x, _ in points], [y for _, y in points]
+        width, height = max(xs) - min(xs) or 1, max(ys) - min(ys) or 1
+        k = min(cols * self.unit / width, rows * self.unit / height)
+        k = max(1, round(height * k / self.row)) * self.row / height
+        if width * k > (cols + 1.5) * self.unit:
+            k = cols * self.unit / width
+        kx = k
+        if not self.ruled:
+            # Katak daftarda eni ham katakka karrali; tik tomonli shaklda burchak buzilmaydi.
+            snapped = max(1, round(width * k / self.unit)) * self.unit / width
+            upright = (
+                sum(abs(x - min(xs)) < 1e-6 for x in xs) > 1 or sum(abs(x - max(xs)) < 1e-6 for x in xs) > 1
+            )
+            if upright or abs(snapped / k - 1) < 0.05:
+                kx = snapped
+        return [((x - min(xs)) * kx, (y - min(ys)) * k) for x, y in points]
 
     @property
     def pen(self) -> float:
@@ -104,6 +130,7 @@ class Sketch:
     def label(self, text: str | None, center: Point, scale: float = 1.0) -> None:
         if not text:
             return
+        text = self.glyphs.printed(text, always=True)
         measured = self.glyphs.measure(text)
         if measured is None:
             return
@@ -118,7 +145,7 @@ class Sketch:
             return
         dx, dy = point[0] - origin[0], point[1] - origin[1]
         length = math.hypot(dx, dy) or 1.0
-        measured = self.glyphs.measure(text)
+        measured = self.glyphs.measure(self.glyphs.printed(text, always=True))
         half = measured[0] * self.size / 2 if measured else 0.0
         reach = self.size * gap
         extra = max(0.0, half - self.size * 0.25)
@@ -170,9 +197,9 @@ class Sketch:
         if not xs:
             return Box()
         left, bottom = min(xs), max(ys)
-        # Shakl chiziqlari katak chiziqlariga tushsin: siljish katakka karrali.
+        # Shakl chiziqlari qog'oz chiziqlariga tushsin: siljish katakka (yo'l-yo'lda — qatorga) karrali.
         dx = math.ceil(-left / self.unit - 0.05) * self.unit
-        dy = -math.ceil(bottom / self.unit - 0.35) * self.unit
+        dy = -math.ceil(bottom / self.row - 0.35 * self.unit / self.row) * self.row
         out = Box(width=max(xs) + dx, height=-(min(ys) + dy), depth=max(0.0, bottom + dy))
         out.add(Box(prims=self.prims), dx, dy)
         return out
@@ -224,16 +251,9 @@ def _triangle_points(spec: Spec, names: list[str]) -> list[Point]:
     return [(0, 0), (1.6, 3.2), (4.2, 0)]
 
 
-def _fit(points: list[Point], unit: float, cols: float = 9, rows: float = 6) -> list[Point]:
-    xs, ys = [x for x, _ in points], [y for _, y in points]
-    width, height = max(xs) - min(xs), max(ys) - min(ys)
-    k = min(cols * unit / (width or 1), rows * unit / (height or 1))
-    return [((x - min(xs)) * k, (y - min(ys)) * k) for x, y in points]
-
-
 def _triangle(s: Sketch, spec: Spec) -> None:
     names = spec.vertices("ABC")
-    points = _fit(_triangle_points(spec, names), s.unit)
+    points = s.fit(_triangle_points(spec, names))
     center = _center(points)
     s.polygon(points)
     for i, name in enumerate(names):
@@ -257,7 +277,7 @@ def _triangle(s: Sketch, spec: Spec) -> None:
 
 def _quad(s: Sketch, spec: Spec, points: list[Point], square_corner: bool) -> None:
     names = spec.vertices("ABCD")
-    points = _fit(points, s.unit)
+    points = s.fit(points)
     center = _center(points)
     s.polygon(points)
     for i, name in enumerate(names):
@@ -371,7 +391,9 @@ def _segment(s: Sketch, spec: Spec) -> None:
 
 def _prism(s: Sketch, spec: Spec, w: float, h: float, d: float) -> None:
     u = s.unit
-    w, h, dx, dy = w * u, h * u, d * u, d * u * 0.75
+    if s.ruled:
+        h = 2 * math.ceil(h / 2)  # balandlik — butun qatorlarda
+    w, h, dx, dy = w * u, h * u, d * u, d * u
     front = [(0.0, 0.0), (0.0, h), (w, h), (w, 0.0)]
     back = [(x + dx, y + dy) for x, y in front]
     s.polygon(front)
@@ -389,7 +411,8 @@ def _prism(s: Sketch, spec: Spec, w: float, h: float, d: float) -> None:
 
 
 def _cube(s: Sketch, spec: Spec) -> None:
-    _prism(s, spec, 5, 5, 2)
+    edge = 6 if s.ruled else 5
+    _prism(s, spec, edge, edge, 2)
 
 
 def _box(s: Sketch, spec: Spec) -> None:
@@ -573,7 +596,7 @@ def _graph(s: Sketch, spec: Spec) -> None:
     step_x, step_y = _nice_step((x1 - x0) or 1, 8), _nice_step((y1 - y0) or 1, 6)
     cols = max(2, math.ceil(x1 / step_x - 1e-9) - math.floor(x0 / step_x + 1e-9))
     rows = max(2, math.ceil(y1 / step_y - 1e-9) - math.floor(y0 / step_y + 1e-9))
-    u = s.unit * (1.5 if cols <= 6 and rows <= 5 else 1.0)
+    u = s.unit * (2 if cols <= 6 and rows <= 4 else 1)
     left, low = math.floor(x0 / step_x + 1e-9), math.floor(y0 / step_y + 1e-9)
 
     def place(x: float, y: float) -> Point:
@@ -688,8 +711,8 @@ def parse_shape(line: str) -> Spec | None:
     return Spec(name, labels, options, raw)
 
 
-def draw_shape(spec: Spec, glyphs: GlyphSource, size: float, unit: float) -> Box:
+def draw_shape(spec: Spec, glyphs: GlyphSource, size: float, unit: float, ruled: float = 0.0) -> Box:
     """Shaklni quti qilib chizadi. Noto'g'ri qiymatda ValueError/SyntaxError."""
-    sketch = Sketch(glyphs, size, unit)
+    sketch = Sketch(glyphs, size, unit, ruled)
     SHAPES[spec.name](sketch, spec)
     return sketch.box()

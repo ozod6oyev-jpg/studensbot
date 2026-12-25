@@ -15,7 +15,7 @@ studensbot/
 ├── uv.lock                aniq versiyalar (uv sync)
 ├── deploy/                serverga o'rnatish: install.sh, daftar-bot.service
 ├── assets/
-│   ├── fonts/             40 ta qo'lyozma shrift: <id>.ttf
+│   ├── fonts/             41 ta qo'lyozma shrift: <id>.ttf
 │   │   └── licenses/      har shrift litsenziyasi: <id>.txt
 │   └── templates/         foydalanuvchiga yuboriladigan shablonlar (qo'lyozma namunasi varaqasi)
 ├── daftar/                Python paketi
