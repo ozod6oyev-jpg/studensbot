@@ -9,6 +9,12 @@ from daftar.engine.fonts import CATEGORIES, LIBRARY
 
 PAGE_SIZE = 8
 SAMPLE = "Salom, daftar! Oʻzbekiston 2026"
+ENGLISH_FONTS = (
+    "architectsdaughter", "patrickhand", "indieflower", "caveat",
+    "nothingyoucoulddo", "gloriahallelujah", "kalam", "neucha",
+)  # fmt: skip
+"""Ingliz tili daftari uchun: harflari ulanmagan, bosmaga yaqin qo'l yozuvlari."""
+ENGLISH_SAMPLE = "I've been learning English for 11 years."
 _SAMPLE_SIZE = 40.0
 _LABEL = 40
 _ROW = 84
@@ -24,14 +30,20 @@ def font_pages() -> list[list[str]]:
 
 def gallery_png(page: int, ink: str = "blue") -> bytes:
     """`page`-sahifadagi shriftlar: raqam, nom va shu shriftda yozilgan namuna qatori."""
-    ids = font_pages()[page]
+    return _samples(font_pages()[page], page * PAGE_SIZE, SAMPLE, ink)
+
+
+def english_gallery_png(ink: str = "blue") -> bytes:
+    return _samples(list(ENGLISH_FONTS), 0, ENGLISH_SAMPLE, ink)
+
+
+def _samples(ids: list[str], first: int, sample: str, ink: str) -> bytes:
     height = len(ids) * (_ROW + _LABEL)
     surface = skia.Surface(_WIDTH, height)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorWHITE)
     label_font = skia.Font(skia.Typeface("DejaVu Sans"), 22)
     label_paint = skia.Paint(AntiAlias=True, Color=skia.Color(60, 64, 80))
-    first = page * PAGE_SIZE
     for i, font_id in enumerate(ids):
         top = i * (_ROW + _LABEL)
         entry = LIBRARY[font_id]
@@ -47,7 +59,7 @@ def gallery_png(page: int, ink: str = "blue") -> bytes:
             margin_line=False,
             font_size=_SAMPLE_SIZE,
         )
-        result = render_notebook(SAMPLE, style)
+        result = render_notebook(sample, style)
         baseline = result.layout.geometry.first_baseline
         canvas.drawImageRect(
             result.pages[0].image,

@@ -18,6 +18,8 @@ from daftar.engine import NotebookStyle, Paper, render_notebook
 class Sheet:
     title: str
     examples: tuple[str, ...]
+    english: bool = False
+    """Ingliz tili daftaridagidek: bosma qo'l yozuvida, formulasiz."""
 
 
 SHEETS: tuple[Sheet, ...] = (
@@ -132,6 +134,21 @@ SHEETS: tuple[Sheet, ...] = (
             "[sinish 45 n=1,5]",
         ),
     ),
+    Sheet(
+        "Ingliz tili",
+        (
+            "# File Test 1. Grammar",
+            "1 I'm going into town.\n2 She ______ (finish) it yet. ✓",
+            "They __have just come__ back. ✗",
+            "com__pu__ter, __ve__getable, i__ma__gine",
+            "though [ðəʊ] - garchi",
+            "measure [ˈmeʒə], girl [ɡɜːl]",
+            "watch [wɒtʃ], sing [sɪŋ], cup [kʌp]",
+            "| Verb | Past | Participle |\n| go | went | gone |\n| write | wrote | written |",
+            "A) go B) went C) gone D) goes",
+        ),
+        english=True,
+    ),
 )
 
 _LEFT, _RIGHT, _PAD, _HEAD = 520, 600, 14, 64
@@ -139,8 +156,16 @@ _LINE = 28
 _COLUMNS = 36
 
 
-def style_of(font: str, ink: str) -> NotebookStyle:
-    return NotebookStyle(paper=Paper.GRID, font=font, ink=ink, wobble=0.4, margin_line=False)
+def style_of(font: str, ink: str, english: bool = False) -> NotebookStyle:
+    return NotebookStyle(
+        paper=Paper.GRID,
+        font=font,
+        ink=ink,
+        wobble=0.4,
+        margin_line=False,
+        natural=not english,
+        lone_names=not english,
+    )
 
 
 def _written(text: str, style: NotebookStyle) -> tuple[skia.Image, skia.Rect]:
@@ -173,10 +198,12 @@ def _wrapped(text: str) -> list[str]:
 
 
 @lru_cache(32)
-def sheet_png(index: int, font: str = "husnixat", ink: str = "blue") -> bytes:
+def sheet_png(
+    index: int, font: str = "husnixat", ink: str = "blue", english_font: str = "architectsdaughter"
+) -> bytes:
     """Qo'llanmaning bitta varag'i: chapda chatdagi yozuv, o'ngda daftardagi ko'rinishi (shu chat shriftida)."""
-    style = style_of(font, ink)
     sheet = SHEETS[index]
+    style = style_of(english_font if sheet.english else font, ink, sheet.english)
     rows = []
     for text in sheet.examples:
         image, box = _written(text, style)

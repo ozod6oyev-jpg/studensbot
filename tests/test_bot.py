@@ -21,10 +21,11 @@ from aiogram.methods import (
     SendPhoto,
     TelegramMethod,
 )
-from aiogram.types import Chat, Message, Update, User
+from aiogram.types import Chat, Message, MessageEntity, Update, User
 
 from daftar.bot import ui
 from daftar.bot.app import create_dispatcher
+from daftar.bot.handlers import typed_text
 from daftar.config import Access, Config
 from daftar.engine.style import Paper
 from daftar.notebook.cheatsheet import SHEETS
@@ -340,6 +341,29 @@ def test_help_fits_one_message(h: Harness):
 def test_guide_button_sends_pictures(h: Harness):
     album = [c for c in h.press(ui.Guide(topic="math").pack()) if isinstance(c, SendMediaGroup)]
     assert len(album) == 1 and len(album[0].media) == len(SHEETS) <= 10
+
+
+def test_english_font_is_chosen_from_pictures(h: Harness):
+    shown = [c for c in h.press(ui.Set(key="english_page").pack()) if isinstance(c, SendPhoto)]
+    assert len(shown) == 1 and "Ingliz tili" in (shown[0].caption or "")
+    h.press(ui.Set(key="english", value="patrickhand").pack())
+    assert h.store.prefs(OWNER).english_font == "patrickhand"
+    h.press(ui.Set(key="english", value="husnixat").pack())
+    assert h.store.prefs(OWNER).english_font == "patrickhand", "ulangan shrift ingliz tiliga tanlanmaydi"
+
+
+def test_underline_from_telegram_is_kept():
+    def typed(text: str, *marks: tuple[str, int, int]) -> str:
+        entities = [MessageEntity(type=kind, offset=at, length=size) for kind, at, size in marks]
+        return typed_text(
+            Message(message_id=1, date=datetime.now(), chat=Chat(id=1, type="private"), text=text, entities=entities)
+        )
+
+    assert typed("computer", ("underline", 3, 2)) == "com__pu__ter"
+    assert typed("😀 I have gone home", ("italic", 5, 9)) == "😀 I __have gone__ home"
+    assert typed("a b", ("underline", 0, 2), ("italic", 0, 2)) == "__a__ b"
+    assert typed("one\ntwo", ("underline", 0, 7)) == "__one__\n__two__"
+    assert typed("bold ____ gap", ("bold", 0, 4), ("underline", 5, 4)) == "bold ____ gap"
 
 
 def test_unclear_maths_is_reported_after_writing(h: Harness):

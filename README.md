@@ -90,6 +90,9 @@ uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 - Har foydalanuvchining o'z qo'li bor: shrift o'sha, lekin harflar shakli, bo'yi, qiyaligi, qalinligi va siyohi
   ozgina o'zgacha; bir kishining daftarlari ham bir-biridan (kamroq) farq qiladi. Hammasi `chat_id` va daftar
   ID'sidan hisoblanadi (`engine/hand.py`), «🎲 Boshqacha yozsin» qo'lni almashtiradi.
+- Ingliz tili daftarida («Ingliz tili», «Xorijiy til», «English» …) harflar ulanmaydi, bosmaga yaqin yoziladi;
+  shrifti alohida tanlanadi (`Prefs.english_font`). Transkripsiya belgilari (`[ˈmeʒə]`), `✓`, `✗` yoziladi.
+- Tagiga chizish: `__so'z__`, `com__pu__ter` yoki Telegram'ning Underline belgisi; `____` — bo'sh joy chizig'i.
 - Birliklar oddiy yoziladi: `9,8 m/s2`, `8,8*10^3 kg/m3`, `4200 J/(kg*K)`. Indekslar: `F_ishq`, `t_o'rt`, `ε0`.
 - Jadval kataklarini birlashtirish: `<<` — chapdagisi bilan, `^^` — tepadagisi bilan. Test variantlari
   `A) … B) … C) …` teng ustunlarda turadi.

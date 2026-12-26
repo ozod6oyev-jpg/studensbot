@@ -9,7 +9,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from daftar.engine.fonts import CATEGORIES, LIBRARY
 from daftar.engine.style import INKS, Paper
 from daftar.notebook import SUBJECTS, Subject
-from daftar.notebook.gallery import PAGE_SIZE, font_pages
+from daftar.notebook.gallery import ENGLISH_FONTS, PAGE_SIZE, font_pages
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Prefs
 
@@ -68,7 +68,7 @@ class Pos(CallbackData, prefix="pos"):
 
 class Set(CallbackData, prefix="set"):
     key: str
-    """menu | ink | font | font_page | size | gap | wobble | math | send | shuffle |
+    """menu | ink | font | font_page | english | english_page | size | gap | wobble | math | send | shuffle |
     view | light | drawing | chat_id"""
     value: str = ""
 
@@ -145,6 +145,11 @@ def help_text() -> str:
             "Bet oxirida joy yetmasa, masala maydaroq yozilib, shu betga sig'diriladi.",
             "Birliklar oddiy yoziladi: 9,8 m/s2, 10^3 kg/m3, N*m, J/(kg*K), 20 mkF.",
             "",
+            "Ingliz tili daftarida harflar ulanmaydi, bosmaga yaqin yoziladi (shrifti sozlamada):",
+            "• transkripsiya: though [ðəʊ], measure [ˈmeʒə] • belgi: ✓ ✗ • bo'sh joy: ____",
+            "• tagiga chizish: so'zni belgilab, «Underline» qiling yoki __so'z__ deb yozing (com__pu__ter)",
+            "• test javoblari bir qatorda: A) go B) went C) gone",
+            "",
             "Jadval — har qatori alohida qatorda:",
             "| № | Yo'l, m | Vaqt, s |",
             "| 1 | 0,2 | 1/2 |",
@@ -176,7 +181,7 @@ def help_text() -> str:
 
 def help_keyboard() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="📐 Matematika va fizika yozish (rasmda)", callback_data=Guide(topic="math"))
+    kb.button(text="📐 Yozish namunalari (rasmda)", callback_data=Guide(topic="math"))
     return kb.as_markup()
 
 
@@ -189,6 +194,7 @@ def settings_text(prefs: Prefs) -> str:
             "",
             f"• Siyoh: {INKS[prefs.ink].label}",
             f"• Shrift: {font.family if font else prefs.font} — {category}",
+            f"• Ingliz tili daftarida: {LIBRARY[prefs.english_font].family} — harflar ulanmaydi",
             f"• O'lcham: {prefs.font_size:g}px",
             f"• Qator oralig'i (katak va toza varaqda): {prefs.line_gap:g}px",
             f"• Qo'l tebranishi: {nearest(WOBBLES, prefs.wobble)}",
@@ -319,6 +325,7 @@ def settings_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="🖋 Siyoh rangi", callback_data=Set(key="menu", value="ink"))
     kb.button(text="✍️ Shrift", callback_data=Set(key="font_page", value="0"))
+    kb.button(text="🇬🇧 Ingliz tili shrifti", callback_data=Set(key="english_page"))
     kb.button(text="🔠 O'lcham", callback_data=Set(key="menu", value="size"))
     kb.button(text="📏 Qator oralig'i", callback_data=Set(key="menu", value="gap"))
     kb.button(text="〰️ Qo'l tebranishi", callback_data=Set(key="menu", value="wobble"))
@@ -404,6 +411,18 @@ def _choice_keyboard(key: str, options: dict[str, str], current: str, columns: i
 
 def light_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
     return _choice_keyboard("light", LIGHTS, prefs.light, 3)
+
+
+def english_font_keyboard(prefs: Prefs) -> InlineKeyboardMarkup:
+    kb = InlineKeyboardBuilder()
+    for i, font_id in enumerate(ENGLISH_FONTS):
+        name = f"{i + 1}. {LIBRARY[font_id].family}"
+        kb.button(
+            text=mark(name, font_id == prefs.english_font), callback_data=Set(key="english", value=font_id)
+        )
+    _back(kb)
+    kb.adjust(2)
+    return kb.as_markup()
 
 
 def font_keyboard(prefs: Prefs, page: int) -> InlineKeyboardMarkup:

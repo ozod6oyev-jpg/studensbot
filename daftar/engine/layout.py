@@ -13,6 +13,8 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import lru_cache
 
+import skia
+
 from daftar.engine.fonts import (
     PRINT_FONT_ID,
     Font,
@@ -78,8 +80,30 @@ ALIASES = {
     "ϵ": "ε",
     "∆": "Δ",
     "µ": "μ",
+    "ː": ":",
+    "ɡ": "g",
+    "ɛ": "ε",
+    "✔": "✓",
+    "☑": "✓",
+    "✕": "✗",
+    "✖": "✗",
+    "✘": "✗",
 }
 """Shriftda bo'lmasa, ma'nosi bir xil belgi bilan almashtiriladi."""
+
+
+def _stroke_width(path: skia.Path, length: float) -> float:
+    """Shtrix qalinligi: yuzasi / uzunligi. Qiya chiziqda ham to'g'ri (balandligi esa qalinlikdan katta)."""
+    measure, area = skia.PathMeasure(path, True), 0.0
+    while True:
+        steps = 160
+        points = [measure.getPosTan(measure.getLength() * i / steps)[0] for i in range(steps)]
+        area += (
+            sum(a.x() * b.y() - b.x() * a.y() for a, b in zip(points, points[1:] + points[:1], strict=True))
+            / 2
+        )
+        if not measure.nextContour():
+            return abs(area) / max(length, 1e-3)
 
 
 @lru_cache(64)
@@ -87,19 +111,45 @@ def _matching_symbols(font: Font) -> dict[str, Symbol]:
     """Qalam belgilari shu shrift harflarining yirikligi va qalinligida."""
     if not all(font.has(ch) for ch in "xH+-"):
         return SYMBOLS
-    bounds = {ch: font.path(font.shape(ch)[0].gid).computeTightBounds() for ch in "xH+-"}
+    paths = {ch: font.path(font.shape(ch)[0].gid) for ch in "xH+-"}
+    bounds = {ch: path.computeTightBounds() for ch, path in paths.items()}
     axis = -(bounds["+"].top() + bounds["+"].bottom()) / 2
     # Qalinligi o'lchanmagan shriftda qalam — chiziqchaning (`-`) qalinligi.
-    pen = font.nib or min(0.1, max(0.03, bounds["-"].height()))
+    pen = font.nib or min(0.1, max(0.03, _stroke_width(paths["-"], bounds["-"].width())))
     x_height, cap_height = max(0.25, -bounds["x"].top()), min(0.8, -bounds["H"].top())
     return {ch: fitted(symbol, x_height, cap_height, max(0.16, axis), pen) for ch, symbol in SYMBOLS.items()}
 
+
+OWN_SIGNS = frozenset("əæðŋʒʃʌɒɔɜʊɪɑˈˌ✓✗")
+"""Transkripsiya va belgilash belgilari: asosiy shriftda bo'lmasa, zaxira shriftdan emas, shu qalamda chiziladi."""
+STICK_ONE = frozenset(
+    [
+        "architectsdaughter",
+        "kalam",
+        "gloriahallelujah",
+        "nothingyoucoulddo",
+        "shadowsintolight",
+        "shadowsintolighttwo",
+        "coveredbyyourgrace",
+        "reeniebeanie",
+    ]
+)
+"""Bu shriftlarda `1` tayoqcha bo'lib, `I` va `l` dan farq qilmaydi — ilmoqli qilib yoziladi."""
 
 SHRINK_BEFORE_BREAK = 0.78
 """Uzun formula shu nisbatgacha kichraytiriladi, undan uzuni qatorlarga bo'linadi."""
 BREAK_BEFORE = frozenset("=≈<>≤≥≠+-−±")
 PENCIL = re.compile(r"\\qalam\{([^{}\n]*)\}")
 r"""`\qalam{matn}` — shu so'zlar oddiy qalamda yoziladi."""
+UNDERLINE = re.compile(r"(?<!_)__(?=[^\s_])([^\n]*?)(?<=[^\s_])__(?!_)")
+"""`__so'z__`, `com__pu__ter` — tagiga chiziladi. `____` esa to'ldiriladigan bo'sh joy."""
+_OPEN, _CLOSE = "\uf8f0", "\uf8f1"
+"""Matn ichida tagiga chizish boshi va oxiri (uzunligi `__` bilan bir xil — o'rinlar siljimaydi)."""
+_GAP = re.compile(r"_{3,}")
+
+
+def _marked(text: str) -> str:
+    return UNDERLINE.sub(lambda m: _OPEN * 2 + m[1] + _CLOSE * 2, text)
 
 
 class Kind(Enum):
@@ -193,6 +243,8 @@ class Builder:
         """Son ichidagi raqamlar shu kenglikka nisbatan yonma-yon turadi."""
         self.unit = self.cell or self.row / 2
         """Chizmalardagi bitta katak."""
+        self.underlined = False
+        """Hozir o'qilayotgan so'z tagiga chiziladigan bo'lak ichida."""
         self.squeezed = False
         """Oxirgi formula yoki chizma shu kenglikka sig'may, kichraytirildi yoki bo'lindi."""
         self._measured: dict[str, tuple[float, float, float] | None] = {}
@@ -236,9 +288,11 @@ class Builder:
     def _font_for(self, ch: str) -> Font | None:
         if self.print_font is not None and is_print_form(ch):
             return self.print_font
+        if ch == "1" and self.primary.id in STICK_ONE:
+            return None
         if self.primary.has(ch):
             return self.primary
-        if self.primary.nib and ch in self.symbols:
+        if ch in OWN_SIGNS or (self.primary.nib and ch in self.symbols):
             return None  # asosiy shrift qalamida chizilgani zaxira shriftdan yaxshi mos tushadi
         if self.secondary is not None and self.secondary.has(ch):
             return self.secondary
@@ -403,6 +457,8 @@ class Builder:
 
     def parsed(self, src: str) -> Row:
         natural = self.style.natural and not isinstance(src, Exact)
+        if _OPEN in src or _CLOSE in src:
+            src = src.replace(_OPEN, "").replace(_CLOSE, "")
         return parse(src, self.warnings, natural, self.indexed)
 
     def spans(self, text: str, every: bool = False) -> list[tuple[int, int, str]]:
@@ -483,6 +539,7 @@ class Builder:
         jadvalda uzun nomlar katak ichida bir necha qatorga yoziladi.
         """
         columns = max(len(row) for row in rows)
+        rows = [[UNDERLINE.sub(r"\1", cell) for cell in row] for row in rows]
         texts = [[cell.strip() for cell in row] + [""] * (columns - len(row)) for row in rows]
         spans = _merged_cells(texts)
         box = Box()
@@ -584,20 +641,60 @@ class Builder:
     def space(self) -> Atom:
         em = self.primary.advance(" ") if self.primary.has(" ") else 0.26
         width = max(em, 0.22) * self.size * 1.06 * self.stretch * max(1.0, self.tracking * 0.6)
-        return Atom(Kind.SPACE, width, 0.0, 0.0, _draw_nothing)
+        space = Atom(Kind.SPACE, width, 0.0, 0.0, _draw_nothing)
+        return self.underscored(space) if self.underlined else space
 
     def indent(self) -> Atom:
         return Atom(Kind.INDENT, max(self.space().width * 4, self.size * 1.6), 0.0, 0.0, _draw_nothing)
 
+    def underscored(self, atom: Atom) -> Atom:
+        """Butunicha tagiga chizilgan atom (formula yoki so'zlar orasidagi bo'shliq)."""
+        draw, width = atom.draw, atom.width
+        drop, thickness = max(0.15 * self.size, atom.descent + 0.05 * self.size), self.typesetter.rule
+
+        def with_line(pen: Pen, x: float, baseline: float) -> None:
+            draw(pen, x, baseline)
+            pen.line(x, baseline + drop, x + width, baseline + drop, thickness, baseline=baseline)
+
+        return replace(atom, draw=with_line)
+
+    def _underlines(self, word: str) -> tuple[str, list[tuple[int, int, float]]]:
+        """Belgilarsiz so'z va undagi chiziqlar: (boshi, oxiri, asosiy chiziqdan qancha pastda — em)."""
+        clean, lines, start = "", [], 0
+        for ch in word:
+            if ch not in (_OPEN, _CLOSE):
+                clean += ch
+                continue
+            if self.underlined and ch == _CLOSE and len(clean) > start:
+                lines.append((start, len(clean), 0.15))
+            self.underlined, start = ch == _OPEN, len(clean)
+        if self.underlined and len(clean) > start:
+            lines.append((start, len(clean), 0.15))
+        return clean, lines + [(m.start(), m.end(), 0.05) for m in _GAP.finditer(clean)]
+
     def word(self, word: str) -> Atom | None:
-        if self.cell > 0 and is_cell_token(word):
+        word, lines = self._underlines(word)
+        if lines:
+            return self.plain_word(word, lines)
+        # Inglizcha matnda yakka harf va raqam ham gapning so'zi: «Q: …», «A: …» katakka bo'linmaydi.
+        if self.cell > 0 and self.style.lone_names and is_cell_token(word):
             atom = self.cell_word(word)
             if atom is not None and not _OPERATOR.search(word):
                 atom.plain = self.plain_word(word)
             return atom
         return self.plain_word(word)
 
-    def plain_word(self, word: str) -> Atom | None:
+    def _width(self, text: str) -> float:
+        """Shu yozuvning kengligi (px)."""
+        ems = (
+            self.symbols[r.text].advance if r.font is None else r.font.advance(r.text)
+            for r in self.runs(text)
+        )
+        return sum(ems) * self.size * self.stretch * self.tracking
+
+    def plain_word(self, word: str, lines: list[tuple[int, int, float]] | None = None) -> Atom | None:
+        """So'z; `lines` — uning tagidagi chiziqlar (`_underlines`). `____` harf emas, bitta chiziq."""
+        gaps = bool(_GAP.search(word))
         literal = bool(_ENGLISH_APOSTROPHE.search(word))
         word = self.printed(word, always=self.style.natural and _is_unit_word(word))
         size = self.size
@@ -613,14 +710,18 @@ class Builder:
             start = cursor
             for glyph in run.font.shape(run.text, literal):
                 advance = glyph.advance * size * factor
+                if gaps and run.text[glyph.cluster] == "_":
+                    cursor += advance
+                    continue
                 # `glyph.x` — run boshidan (kerning va siljish bilan) hisoblangan joy.
                 pieces.append((run.font, glyph.gid, start + glyph.x * size * factor, advance))
                 cursor += advance
-        if not pieces:
+        if not pieces and not gaps:
             return None
 
         width = cursor
         connected = self.connected
+        rules = [(self._width(word[:a]), self._width(word[:b]), drop * size) for a, b, drop in lines or ()]
 
         def draw(pen: Pen, x: float, baseline: float) -> None:
             frame = pen.begin_word(x, width, baseline, size, connected)
@@ -629,6 +730,9 @@ class Builder:
                     pen.symbol(self.symbols[str(glyph)], x + offset, baseline, size, frame)
                 else:
                     pen.glyph(font, int(glyph), x + offset, baseline, size, frame, connected, advance)
+            for a, b, drop in rules:
+                y = baseline + drop
+                pen.line(x + a, y, x + b, y, self.typesetter.rule, frame=frame, baseline=baseline)
 
         return Atom(Kind.WORD, width, 0.74 * size, 0.26 * size, draw)
 
@@ -844,9 +948,12 @@ def build_atoms(paragraph: str, builder: Builder, offset: int = 0) -> list[Atom]
                 if shift:
                     push_space(i + shift - 1)
                 for atom in builder.math(part):
+                    if builder.underlined or _OPEN in part:
+                        atom = builder.underscored(atom)
                     atom.start = offset + i + shift
                     atoms.append(atom)
                 last_word = part
+                builder.underlined = _OPEN in part or (builder.underlined and _CLOSE not in part)
             i = end
             continue
         ch = paragraph[i]
@@ -1117,7 +1224,7 @@ class Flow:
             shape.start = start
             spacer.add(Line([(0.0, shape)]))
             return 1
-        options = self._options(paragraph, start) if builder.style.math and builder.style.natural else []
+        options = self._options(paragraph, start) if builder.style.math else []
         for line in options:
             spacer.add(line)
         if options:
@@ -1143,7 +1250,8 @@ class Flow:
         builder = self.builder
         width = self.width if width is None else width
         builder.width = width
-        atoms = paragraph_atoms(text, builder, start) if text.strip() else []
+        builder.underlined = False
+        atoms = paragraph_atoms(_marked(text), builder, start) if text.strip() else []
         if builder.cell > 0:
             atoms = snap_to_cells(atoms, builder.cell)
         return wrap(atoms, width, builder.cell)

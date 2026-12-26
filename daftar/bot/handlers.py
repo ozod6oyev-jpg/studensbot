@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import random
+import re
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -26,7 +27,7 @@ from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS
 from daftar.notebook import MAX_CHARS, SUBJECTS, Position, paper_for, write
 from daftar.notebook.cheatsheet import SHEETS, sheet_png
-from daftar.notebook.gallery import font_pages, gallery_png
+from daftar.notebook.gallery import ENGLISH_FONTS, english_gallery_png, font_pages, gallery_png
 from daftar.photo import LIGHTS
 from daftar.store import SHEET_CHOICES, Notebook, Store
 
@@ -69,10 +70,13 @@ async def cb_guide(query: CallbackQuery, store: Store, bot: Bot) -> None:
     if query.message is None:
         return
     prefs = store.prefs(query.message.chat.id)
-    images = [await asyncio.to_thread(sheet_png, i, prefs.font, prefs.ink) for i in range(len(SHEETS))]
+    images = [
+        await asyncio.to_thread(sheet_png, i, prefs.font, prefs.ink, prefs.english_font)
+        for i in range(len(SHEETS))
+    ]
     media = [
         InputMediaPhoto(
-            media=BufferedInputFile(image, filename=f"matematika-{i + 1}.png"), caption=sheet.title
+            media=BufferedInputFile(image, filename=f"namuna-{i + 1}.png"), caption=sheet.title
         )
         for i, (sheet, image) in enumerate(zip(SHEETS, images, strict=True))
     ]
@@ -396,6 +400,9 @@ async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: 
     elif key == "font" and value in LIBRARY:
         prefs.font = value
         note = f"✍️ Shrift: {LIBRARY[value].family}"
+    elif key == "english" and value in ENGLISH_FONTS:
+        prefs.english_font = value
+        note = f"🇬🇧 Ingliz tili daftari: {LIBRARY[value].family}"
     store.save_prefs(chat, prefs)
     await query.answer(note[:190] if note else None)
     await show_settings(query, store, note)
@@ -411,22 +418,60 @@ async def cb_font_page(query: CallbackQuery, callback_data: ui.Set, store: Store
     png = await asyncio.to_thread(gallery_png, page, prefs.ink)
     caption = f"✍️ Shriftlar — {page + 1}/{len(pages)} sahifa. Tanlang:"
     photo = BufferedInputFile(png, filename=f"shriftlar-{page + 1}.png")
-    markup = ui.font_keyboard(prefs, page)
+    await _show_fonts(query, bot, photo, caption, ui.font_keyboard(prefs, page))
+
+
+async def cb_english_page(query: CallbackQuery, store: Store, bot: Bot) -> None:
+    """Ingliz tili daftari uchun ulanmagan qo'l yozuvlari."""
+    prefs = store.prefs(query.message.chat.id)  # type: ignore[union-attr]
+    await query.answer()
+    png = await asyncio.to_thread(english_gallery_png, prefs.ink)
+    photo = BufferedInputFile(png, filename="ingliz-shriftlari.png")
+    caption = "🇬🇧 Ingliz tili daftarining yozuvi (harflar ulanmaydi). Tanlang:"
+    await _show_fonts(query, bot, photo, caption, ui.english_font_keyboard(prefs))
+
+
+async def _show_fonts(
+    query: CallbackQuery, bot: Bot, photo: BufferedInputFile, caption: str, markup: InlineKeyboardMarkup
+) -> None:
     if query.message.photo:  # type: ignore[union-attr]
         with contextlib.suppress(TelegramBadRequest):
             await query.message.edit_media(InputMediaPhoto(media=photo, caption=caption), reply_markup=markup)  # type: ignore[union-attr]
         return
     with contextlib.suppress(TelegramBadRequest):
         await query.message.delete()  # type: ignore[union-attr]
-    await bot.send_photo(chat, photo, caption=caption, reply_markup=markup)
+    await bot.send_photo(query.message.chat.id, photo, caption=caption, reply_markup=markup)  # type: ignore[union-attr]
 
 
 # ============================================================================ matn yozish
 
 
+def typed_text(message: Message) -> str:
+    """Xabar matni; Telegram'da tagiga chizilgan (yoki kursiv) joylari `__...__` bilan.
+
+    Telegram ilovasi yozilgan `__so'z__` ni o'zi kursivga aylantirib, chiziqchalarni olib tashlaydi —
+    shuning uchun kursiv ham tagiga chizish deb olinadi.
+    """
+    raw = (message.text or "").encode("utf-16-le")
+    marked = {(e.offset * 2, (e.offset + e.length) * 2) for e in message.entities or () if e.type in UNDERLINED}
+    left = len(raw)
+    for start, end in sorted(marked, reverse=True):
+        if end > left:
+            continue  # ustma-ust belgilangan — bir marta chiziladi
+        piece = raw[start:end].decode("utf-16-le")
+        if "__" not in piece:
+            piece = re.sub(r"(?m)^([^\S\n]*)(\S(?:.*\S)?)", r"\1__\2__", piece)
+        raw = raw[:start] + piece.encode("utf-16-le") + raw[end:]
+        left = start
+    return raw.decode("utf-16-le")
+
+
+UNDERLINED = ("underline", "italic")
+
+
 async def write_text(message: Message, store: Store, bot: Bot, state: FSMContext) -> None:
     chat = message.chat.id
-    text = message.text or ""
+    text = typed_text(message)
     if text.startswith("/"):
         await message.answer(
             "Buyruqlar o'rniga pastdagi tugmalar ishlaydi 👇", reply_markup=ui.main_keyboard()
@@ -535,6 +580,7 @@ def routers() -> list[Router]:
                     "send",
                     "shuffle",
                     "font",
+                    "english",
                     "view",
                     "light",
                     "mark",
@@ -545,6 +591,7 @@ def routers() -> list[Router]:
     )
     settings.callback_query.register(cb_chat_id, ui.Set.filter(F.key == "chat_id"))
     settings.callback_query.register(cb_font_page, ui.Set.filter(F.key == "font_page"))
+    settings.callback_query.register(cb_english_page, ui.Set.filter(F.key == "english_page"))
     writing.message.register(write_text, StateFilter(None), F.text)
     writing.message.register(other_content, StateFilter(None))
     writing.callback_query.register(stale_button)

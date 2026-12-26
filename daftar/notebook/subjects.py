@@ -35,7 +35,11 @@ _EXACT = re.compile(
     r"астроном|статистик|чизмачилик|черчени)",
     re.IGNORECASE,
 )
-_ENGLISH = re.compile(r"\b(?:ingliz|english|инглиз|англий)", re.IGNORECASE)
+_ENGLISH = re.compile(
+    r"\b(?:ingliz|english|инглиз|англий|(?:xorijiy|chet)\s+til|foreign\s+lang|(?:хорижий|чет)\s+тил|иностран\w+\s+язык)",
+    re.IGNORECASE,
+)
+"""Universitetda ingliz tili fani «Xorijiy til» deb ham ataladi."""
 
 
 def is_exact_science(title: str | None) -> bool:
@@ -63,4 +67,6 @@ def paper_for(title: str | None, chosen: Paper) -> Paper:
     for subject in SUBJECTS.values():
         if name.startswith(subject.title.casefold()):
             return subject.paper
+    if is_english(title):
+        return SUBJECTS["ingliz"].paper
     return Paper.GRID if chosen == Paper.LINED and is_exact_science(title) else chosen

@@ -40,12 +40,13 @@ PDF_LIMIT = 45 * 1024 * 1024
 def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, prefs: Prefs) -> NotebookStyle:
     data = snapshot or side_style(prefs)
     base = Prefs.from_json(data)
+    english = is_english(notebook.title)
     return NotebookStyle(
         paper=notebook.paper,
         page_format=format_for_paper(notebook.paper),
         start_side=Side.RECTO if idx % 2 == 0 else Side.VERSO,
         ink=base.ink,
-        font=base.font,
+        font=base.english_font if english else base.font,
         font_size=base.font_size,
         line_gap=base.line_gap,
         margin_left=base.margin_left,
@@ -53,7 +54,7 @@ def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, pre
         math=base.math,
         drawing=base.drawing,
         natural=writes_math(notebook.title),
-        lone_names=not is_english(notebook.title),
+        lone_names=not english,
         # Kishi va daftarning o'z qo'li; «qo'l harakati» tugmasi (seed) qo'lni ham yangilaydi.
         personal=hand_for((notebook.chat_id, base.seed), notebook.id),
         # Har betning tebranishi o'zgacha bo'lsin (bir xil urug' — bir xil "qo'l harakati").

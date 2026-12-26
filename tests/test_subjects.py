@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from daftar.engine.fonts import LIBRARY
+from daftar.engine.ink import CONNECTED_CATEGORIES
 from daftar.engine.style import Paper
 from daftar.notebook import Position, paper_for, style_for, write
 from daftar.notebook.pages import side_photo
@@ -40,6 +42,7 @@ def test_other_subjects_keep_the_chosen_paper(title: str | None):
 def test_listed_subjects_have_their_own_paper():
     assert paper_for("Dinshunoslik 2", Paper.GRID) == Paper.LINED
     assert paper_for("ingliz tili", Paper.LINED) == Paper.GRID
+    assert paper_for("Xorijiy til (Logistika Avtomobil transporti qabul 2026)", Paper.LINED) == Paper.GRID
     assert paper_for("Kompyuter grafikasi", Paper.LINED) == Paper.PLAIN
 
 
@@ -53,6 +56,27 @@ def test_english_pages_keep_pronoun_and_article_cursive(tmp_path: Path):
     maths = store.create_notebook(1, 12, Paper.GRID, "Matematika")
     assert not style_for(english, 0, None, Prefs()).lone_names
     assert style_for(maths, 0, None, Prefs()).lone_names
+
+
+@pytest.mark.parametrize(
+    "title", ["Ingliz tili", "Xorijiy til (Logistika Avtomobil transpo", "chet tili 2", "English", "Иностранный язык"]
+)
+def test_english_notebook_has_its_own_unjoined_font(tmp_path: Path, title: str):
+    store = Store(tmp_path / "db.sqlite3")
+    prefs = Prefs(font="husnixat", english_font="patrickhand")
+    english = store.create_notebook(1, 12, Paper.GRID, title)
+    assert style_for(english, 0, None, prefs).font == "patrickhand"
+    assert LIBRARY[style_for(english, 0, None, Prefs()).font].category not in CONNECTED_CATEGORIES
+    for other in ("Ona tili", "Til va adabiyot", "Fizika"):
+        assert style_for(store.create_notebook(1, 12, Paper.GRID, other), 0, None, prefs).font == "husnixat"
+
+
+def test_written_english_page_keeps_its_font(tmp_path: Path):
+    store = Store(tmp_path / "db.sqlite3")
+    book = store.create_notebook(1, 12, Paper.GRID, "Ingliz tili")
+    write(store, book, Prefs(english_font="kalam"), "Hello", Position())
+    side = store.notebook(book.id).sides[0]  # type: ignore[union-attr]
+    assert style_for(book, 0, side.style, Prefs(english_font="caveat")).font == "kalam"
 
 
 def test_written_notebook_keeps_its_paper(tmp_path: Path):

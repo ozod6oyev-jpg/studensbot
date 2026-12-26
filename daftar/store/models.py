@@ -31,6 +31,8 @@ class Prefs:
 
     ink: str = "blue"
     font: str = "husnixat"
+    english_font: str = "architectsdaughter"
+    """Ingliz tili daftarining shrifti: harflari ulanmagan, bosmaga yaqin."""
     font_size: float = 34.0
     line_gap: float = 56.0
     margin_left: float = 120.0
@@ -56,6 +58,7 @@ class Prefs:
         return cls(
             ink=raw.get("ink") if raw.get("ink") in INKS else base.ink,
             font=raw.get("font") if raw.get("font") in LIBRARY else base.font,
+            english_font=raw.get("english_font") if raw.get("english_font") in LIBRARY else base.english_font,
             font_size=_clamp(raw.get("font_size", base.font_size), "font_size", base.font_size),
             line_gap=_clamp(raw.get("line_gap", base.line_gap), "line_gap", base.line_gap),
             margin_left=_clamp(raw.get("margin_left", base.margin_left), "margin_left", base.margin_left),
@@ -69,7 +72,9 @@ class Prefs:
         )
 
 
-SIDE_STYLE_KEYS = ("ink", "font", "font_size", "line_gap", "margin_left", "wobble", "math", "seed", "drawing")
+SIDE_STYLE_KEYS = (
+    "ink", "font", "english_font", "font_size", "line_gap", "margin_left", "wobble", "math", "seed", "drawing",
+)  # fmt: skip
 """Bet yozilgan paytdagi uslubdan saqlanadigan qismi (qog'oz — daftarniki, tomon — bet raqamidan)."""
 
 
