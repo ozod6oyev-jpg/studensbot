@@ -23,10 +23,11 @@ class L:
     books = "📚 Daftarlar"
     new_book = "➕ Yangi daftar"
     settings = "⚙️ Sozlamalar"
+    moodle = "🎓 Moodle"
     help = "ℹ️ Yordam"
 
 
-MENU_LABELS = frozenset({L.write, L.books, L.new_book, L.settings, L.help})
+MENU_LABELS = frozenset({L.write, L.books, L.new_book, L.settings, L.moodle, L.help})
 
 
 def main_keyboard() -> ReplyKeyboardMarkup:
@@ -34,7 +35,7 @@ def main_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=L.write), KeyboardButton(text=L.books)],
             [KeyboardButton(text=L.new_book), KeyboardButton(text=L.settings)],
-            [KeyboardButton(text=L.help)],
+            [KeyboardButton(text=L.moodle), KeyboardButton(text=L.help)],
         ],
         resize_keyboard=True,
         is_persistent=True,

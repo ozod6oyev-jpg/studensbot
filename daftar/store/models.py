@@ -135,3 +135,61 @@ def clean_title(value: str) -> str | None:
 def known_fields(cls: type, raw: dict[str, Any]) -> dict[str, Any]:
     names = {f.name for f in fields(cls)}
     return {k: v for k, v in raw.items() if k in names}
+
+
+@dataclass
+class MoodleProfile:
+    """Foydalanuvchining Moodle profili (har bir Telegram chat uchun alohida)."""
+
+    chat_id: int
+    base_url: str
+    username: str
+    secret: str = ""
+    """Shifrlangan/kodlangan parol (chatga hech qachon qaytarilmaydi)."""
+    ws_token: str = ""
+    subject_filter: str = "matematika"
+    enabled: bool = True
+    last_sync_at: float | None = None
+    last_error: str | None = None
+    updated_at: float = 0.0
+
+
+@dataclass
+class MoodleCourse:
+    """Moodle kursi va unga bog'langan alohida 96 varaqli daftar."""
+
+    chat_id: int
+    moodle_course_id: int
+    fullname: str
+    shortname: str = ""
+    url: str = ""
+    notebook_id: str | None = None
+    updated_at: float = 0.0
+
+
+@dataclass
+class MoodleAttachment:
+    name: str
+    url: str
+    local_path: str | None = None
+    mime_type: str = ""
+
+
+@dataclass
+class MoodleItem:
+    """Kurs ichidagi topshiriq (assign), test (quiz) yoki resurs (resource)."""
+
+    chat_id: int
+    moodle_item_id: int
+    moodle_course_id: int
+    kind: str
+    title: str
+    url: str = ""
+    description: str = ""
+    opens_at: str | None = None
+    closes_at: str | None = None
+    status: str = "new"
+    """new | notified | in_progress | done"""
+    attachments: list[MoodleAttachment] = field(default_factory=list)
+    ai_summary: str | None = None
+    updated_at: float = 0.0

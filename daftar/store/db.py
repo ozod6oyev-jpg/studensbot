@@ -47,6 +47,50 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX edits_by_notebook ON edits (notebook_id, id);
     """,
+    # 2 — Moodle profillari, kurslar (har biriga 96 varaqli daftar), topshiriqlar va testlar
+    """
+    CREATE TABLE moodle_profiles (
+        chat_id         INTEGER PRIMARY KEY,
+        base_url        TEXT NOT NULL,
+        username        TEXT NOT NULL,
+        secret          TEXT NOT NULL DEFAULT '',
+        ws_token        TEXT NOT NULL DEFAULT '',
+        subject_filter  TEXT NOT NULL DEFAULT 'matematika',
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        last_sync_at    REAL,
+        last_error      TEXT,
+        updated_at      REAL NOT NULL
+    );
+    CREATE TABLE moodle_courses (
+        chat_id          INTEGER NOT NULL,
+        moodle_course_id INTEGER NOT NULL,
+        fullname         TEXT NOT NULL,
+        shortname        TEXT NOT NULL DEFAULT '',
+        url              TEXT NOT NULL DEFAULT '',
+        notebook_id      TEXT REFERENCES notebooks (id) ON DELETE SET NULL,
+        updated_at       REAL NOT NULL,
+        PRIMARY KEY (chat_id, moodle_course_id)
+    );
+    CREATE INDEX moodle_courses_by_chat ON moodle_courses (chat_id, fullname);
+    CREATE TABLE moodle_items (
+        chat_id          INTEGER NOT NULL,
+        moodle_item_id   INTEGER NOT NULL,
+        moodle_course_id INTEGER NOT NULL,
+        kind             TEXT NOT NULL,
+        title            TEXT NOT NULL,
+        url              TEXT NOT NULL DEFAULT '',
+        description      TEXT NOT NULL DEFAULT '',
+        opens_at         TEXT,
+        closes_at        TEXT,
+        status           TEXT NOT NULL DEFAULT 'new',
+        attachments      TEXT NOT NULL DEFAULT '[]',
+        ai_summary       TEXT,
+        updated_at       REAL NOT NULL,
+        PRIMARY KEY (chat_id, moodle_item_id)
+    );
+    CREATE INDEX moodle_items_by_course ON moodle_items (chat_id, moodle_course_id, kind);
+    CREATE INDEX moodle_items_by_status ON moodle_items (chat_id, status);
+    """,
 ]
 
 

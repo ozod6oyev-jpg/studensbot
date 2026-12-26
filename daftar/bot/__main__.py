@@ -55,9 +55,16 @@ async def run() -> None:
             await bot.set_my_commands(COMMANDS, scope=BotCommandScopeChat(chat_id=chat_id))
     await configure_menu_button(bot, config)
     log.info("@%s ishga tushdi (ma'lumotlar: %s)", me.username, config.db_path)
+    sync_task: asyncio.Task[None] | None = None
+    if config.moodle_sync_minutes > 0:
+        from daftar.bot.moodle import auto_sync_loop
+
+        sync_task = asyncio.create_task(auto_sync_loop(bot, store, config))
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if sync_task is not None:
+            sync_task.cancel()
         store.close()
         await bot.session.close()
 

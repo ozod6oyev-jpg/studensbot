@@ -23,6 +23,10 @@ from daftar.store.models import (
     MAX_EDIT_HISTORY,
     SHEET_CHOICES,
     Edit,
+    MoodleAttachment,
+    MoodleCourse,
+    MoodleItem,
+    MoodleProfile,
     Notebook,
     Prefs,
     Side,
@@ -308,3 +312,271 @@ def _dump_changes(changes: list[SideChange]) -> str:
 def _edit(row: sqlite3.Row) -> Edit:
     before = [SideChange(item["idx"], item["text"], item.get("style")) for item in json.loads(row["before"])]
     return Edit(row["id"], row["at"], row["label"], before, row["added_sides"])
+
+
+def _moodle_profile(row: sqlite3.Row) -> MoodleProfile:
+    return MoodleProfile(
+        chat_id=row["chat_id"],
+        base_url=row["base_url"],
+        username=row["username"],
+        secret=row["secret"],
+        ws_token=row["ws_token"],
+        subject_filter=row["subject_filter"],
+        enabled=bool(row["enabled"]),
+        last_sync_at=row["last_sync_at"],
+        last_error=row["last_error"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _moodle_course(row: sqlite3.Row) -> MoodleCourse:
+    return MoodleCourse(
+        chat_id=row["chat_id"],
+        moodle_course_id=row["moodle_course_id"],
+        fullname=row["fullname"],
+        shortname=row["shortname"],
+        url=row["url"],
+        notebook_id=row["notebook_id"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _moodle_item(row: sqlite3.Row) -> MoodleItem:
+    raw_att = json.loads(row["attachments"] or "[]")
+    attachments = [
+        MoodleAttachment(
+            name=item.get("name", "fayl"),
+            url=item.get("url", ""),
+            local_path=item.get("local_path"),
+            mime_type=item.get("mime_type", ""),
+        )
+        for item in raw_att
+    ]
+    return MoodleItem(
+        chat_id=row["chat_id"],
+        moodle_item_id=row["moodle_item_id"],
+        moodle_course_id=row["moodle_course_id"],
+        kind=row["kind"],
+        title=row["title"],
+        url=row["url"],
+        description=row["description"],
+        opens_at=row["opens_at"],
+        closes_at=row["closes_at"],
+        status=row["status"],
+        attachments=attachments,
+        ai_summary=row["ai_summary"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _attach_moodle_methods() -> None:
+    def moodle_profile(self: Store, chat_id: int) -> MoodleProfile | None:
+        row = self.conn.execute("SELECT * FROM moodle_profiles WHERE chat_id = ?", (chat_id,)).fetchone()
+        return _moodle_profile(row) if row else None
+
+    def moodle_profiles_enabled(self: Store) -> list[MoodleProfile]:
+        rows = self.conn.execute("SELECT * FROM moodle_profiles WHERE enabled = 1").fetchall()
+        return [_moodle_profile(r) for r in rows]
+
+    def save_moodle_profile(self: Store, profile: MoodleProfile) -> None:
+        now = time.time()
+        self.conn.execute(
+            """INSERT INTO moodle_profiles
+                   (chat_id, base_url, username, secret, ws_token, subject_filter,
+                    enabled, last_sync_at, last_error, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(chat_id) DO UPDATE SET
+                   base_url = excluded.base_url,
+                   username = excluded.username,
+                   secret = excluded.secret,
+                   ws_token = excluded.ws_token,
+                   subject_filter = excluded.subject_filter,
+                   enabled = excluded.enabled,
+                   last_sync_at = excluded.last_sync_at,
+                   last_error = excluded.last_error,
+                   updated_at = excluded.updated_at""",
+            (
+                profile.chat_id,
+                profile.base_url.rstrip("/"),
+                profile.username,
+                profile.secret,
+                profile.ws_token,
+                profile.subject_filter,
+                int(profile.enabled),
+                profile.last_sync_at,
+                profile.last_error,
+                now,
+            ),
+        )
+
+    def delete_moodle_profile(self: Store, chat_id: int) -> None:
+        with self.tx():
+            self.conn.execute("DELETE FROM moodle_items WHERE chat_id = ?", (chat_id,))
+            self.conn.execute("DELETE FROM moodle_courses WHERE chat_id = ?", (chat_id,))
+            self.conn.execute("DELETE FROM moodle_profiles WHERE chat_id = ?", (chat_id,))
+
+    def upsert_moodle_course(self: Store, course: MoodleCourse) -> MoodleCourse:
+        now = time.time()
+        existing = self.conn.execute(
+            "SELECT * FROM moodle_courses WHERE chat_id = ? AND moodle_course_id = ?",
+            (course.chat_id, course.moodle_course_id),
+        ).fetchone()
+        notebook_id = course.notebook_id or (existing["notebook_id"] if existing else None)
+        self.conn.execute(
+            """INSERT INTO moodle_courses
+                   (chat_id, moodle_course_id, fullname, shortname, url, notebook_id, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(chat_id, moodle_course_id) DO UPDATE SET
+                   fullname = excluded.fullname,
+                   shortname = excluded.shortname,
+                   url = excluded.url,
+                   notebook_id = excluded.notebook_id,
+                   updated_at = excluded.updated_at""",
+            (
+                course.chat_id,
+                course.moodle_course_id,
+                course.fullname,
+                course.shortname,
+                course.url,
+                notebook_id,
+                now,
+            ),
+        )
+        row = self.conn.execute(
+            "SELECT * FROM moodle_courses WHERE chat_id = ? AND moodle_course_id = ?",
+            (course.chat_id, course.moodle_course_id),
+        ).fetchone()
+        return _moodle_course(row)
+
+    def moodle_courses(self: Store, chat_id: int) -> list[MoodleCourse]:
+        rows = self.conn.execute(
+            "SELECT * FROM moodle_courses WHERE chat_id = ? ORDER BY fullname",
+            (chat_id,),
+        ).fetchall()
+        return [_moodle_course(r) for r in rows]
+
+    def moodle_course(self: Store, chat_id: int, moodle_course_id: int) -> MoodleCourse | None:
+        row = self.conn.execute(
+            "SELECT * FROM moodle_courses WHERE chat_id = ? AND moodle_course_id = ?",
+            (chat_id, moodle_course_id),
+        ).fetchone()
+        return _moodle_course(row) if row else None
+
+    def link_course_notebook(self: Store, chat_id: int, moodle_course_id: int, notebook_id: str) -> None:
+        self.conn.execute(
+            "UPDATE moodle_courses SET notebook_id = ?, updated_at = ? WHERE chat_id = ? AND moodle_course_id = ?",
+            (notebook_id, time.time(), chat_id, moodle_course_id),
+        )
+
+    def upsert_moodle_item(self: Store, item: MoodleItem) -> tuple[MoodleItem, bool]:
+        """Topshiriqni saqlaydi/yangilaydi. Qaytaradi: (item, yangi_edi_mi)."""
+        now = time.time()
+        existing = self.conn.execute(
+            "SELECT * FROM moodle_items WHERE chat_id = ? AND moodle_item_id = ?",
+            (item.chat_id, item.moodle_item_id),
+        ).fetchone()
+        is_new = existing is None
+        status = item.status if is_new else existing["status"]
+        ai_summary = item.ai_summary if item.ai_summary is not None else (existing["ai_summary"] if existing else None)
+        attachments_json = json.dumps(
+            [
+                {
+                    "name": a.name,
+                    "url": a.url,
+                    "local_path": a.local_path,
+                    "mime_type": a.mime_type,
+                }
+                for a in item.attachments
+            ],
+            ensure_ascii=False,
+        )
+        self.conn.execute(
+            """INSERT INTO moodle_items
+                   (chat_id, moodle_item_id, moodle_course_id, kind, title, url, description,
+                    opens_at, closes_at, status, attachments, ai_summary, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(chat_id, moodle_item_id) DO UPDATE SET
+                   moodle_course_id = excluded.moodle_course_id,
+                   kind = excluded.kind,
+                   title = excluded.title,
+                   url = excluded.url,
+                   description = CASE WHEN excluded.description != '' THEN excluded.description
+                                      ELSE moodle_items.description END,
+                   opens_at = COALESCE(excluded.opens_at, moodle_items.opens_at),
+                   closes_at = COALESCE(excluded.closes_at, moodle_items.closes_at),
+                   attachments = CASE WHEN excluded.attachments != '[]' THEN excluded.attachments
+                                      ELSE moodle_items.attachments END,
+                   ai_summary = COALESCE(excluded.ai_summary, moodle_items.ai_summary),
+                   updated_at = excluded.updated_at""",
+            (
+                item.chat_id,
+                item.moodle_item_id,
+                item.moodle_course_id,
+                item.kind,
+                item.title,
+                item.url,
+                item.description,
+                item.opens_at,
+                item.closes_at,
+                status,
+                attachments_json,
+                ai_summary,
+                now,
+            ),
+        )
+        row = self.conn.execute(
+            "SELECT * FROM moodle_items WHERE chat_id = ? AND moodle_item_id = ?",
+            (item.chat_id, item.moodle_item_id),
+        ).fetchone()
+        return _moodle_item(row), is_new
+
+    def moodle_items(
+        self: Store, chat_id: int, moodle_course_id: int | None = None
+    ) -> list[MoodleItem]:
+        if moodle_course_id is None:
+            rows = self.conn.execute(
+                "SELECT * FROM moodle_items WHERE chat_id = ? ORDER BY updated_at DESC",
+                (chat_id,),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM moodle_items WHERE chat_id = ? AND moodle_course_id = ? ORDER BY moodle_item_id",
+                (chat_id, moodle_course_id),
+            ).fetchall()
+        return [_moodle_item(r) for r in rows]
+
+    def moodle_item(self: Store, chat_id: int, moodle_item_id: int) -> MoodleItem | None:
+        row = self.conn.execute(
+            "SELECT * FROM moodle_items WHERE chat_id = ? AND moodle_item_id = ?",
+            (chat_id, moodle_item_id),
+        ).fetchone()
+        return _moodle_item(row) if row else None
+
+    def set_moodle_item_status(self: Store, chat_id: int, moodle_item_id: int, status: str) -> None:
+        self.conn.execute(
+            "UPDATE moodle_items SET status = ?, updated_at = ? WHERE chat_id = ? AND moodle_item_id = ?",
+            (status, time.time(), chat_id, moodle_item_id),
+        )
+
+    def set_moodle_item_summary(self: Store, chat_id: int, moodle_item_id: int, summary: str) -> None:
+        self.conn.execute(
+            "UPDATE moodle_items SET ai_summary = ?, updated_at = ? WHERE chat_id = ? AND moodle_item_id = ?",
+            (summary, time.time(), chat_id, moodle_item_id),
+        )
+
+    Store.moodle_profile = moodle_profile  # type: ignore[attr-defined]
+    Store.moodle_profiles_enabled = moodle_profiles_enabled  # type: ignore[attr-defined]
+    Store.save_moodle_profile = save_moodle_profile  # type: ignore[attr-defined]
+    Store.delete_moodle_profile = delete_moodle_profile  # type: ignore[attr-defined]
+    Store.upsert_moodle_course = upsert_moodle_course  # type: ignore[attr-defined]
+    Store.moodle_courses = moodle_courses  # type: ignore[attr-defined]
+    Store.moodle_course = moodle_course  # type: ignore[attr-defined]
+    Store.link_course_notebook = link_course_notebook  # type: ignore[attr-defined]
+    Store.upsert_moodle_item = upsert_moodle_item  # type: ignore[attr-defined]
+    Store.moodle_items = moodle_items  # type: ignore[attr-defined]
+    Store.moodle_item = moodle_item  # type: ignore[attr-defined]
+    Store.set_moodle_item_status = set_moodle_item_status  # type: ignore[attr-defined]
+    Store.set_moodle_item_summary = set_moodle_item_summary  # type: ignore[attr-defined]
+
+
+_attach_moodle_methods()

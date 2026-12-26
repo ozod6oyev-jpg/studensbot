@@ -18,6 +18,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from daftar.bot import ui
+from daftar.bot.moodle import router as moodle_router
 from daftar.bot.send import send_book, send_sides
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS
@@ -541,4 +542,4 @@ def routers() -> list[Router]:
     writing.message.register(write_text, StateFilter(None), F.text)
     writing.message.register(other_content, StateFilter(None))
     writing.callback_query.register(stale_button)
-    return [menu, books, settings, writing]
+    return [menu, moodle_router(), books, settings, writing]

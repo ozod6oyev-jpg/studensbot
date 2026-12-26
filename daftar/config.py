@@ -5,6 +5,11 @@ ALLOWED_CHAT_IDS     oq ro'yxat: "111,222". Bo'sh — hech kimga javob yo'q; "*"
 DAFTAR_DATA_DIR      ma'lumotlar papkasi (standart: loyihadagi data/)
 TELEGRAM_API_BASE    boshqa Bot API serveri (ixtiyoriy)
 MINI_APP_URL         Studio Mini App manzili (HTTPS, ixtiyoriy)
+GEMINI_API_KEY       Gemini AI API kaliti (topshiriq tahlili uchun, ixtiyoriy)
+GEMINI_MODEL         Gemini modeli (standart: gemini-2.5-flash)
+MOODLE_DEFAULT_URL   Moodle manzili (standart: https://masofaviy.tstu.uz)
+MOODLE_SECRET_KEY    Moodle parollarini saqlash uchun kalit (ixtiyoriy)
+MOODLE_SYNC_MINUTES  Avtonom tekshiruv oralig'i daqiqalarda (0 — o'chiq)
 """
 
 from __future__ import annotations
@@ -51,11 +56,20 @@ class Config:
     data_dir: Path
     api_base: str | None = None
     mini_app_url: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    moodle_default_url: str = "https://masofaviy.tstu.uz"
+    moodle_secret_key: str = ""
+    moodle_sync_minutes: int = 0
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "daftar.sqlite3"
+
+    @property
+    def moodle_files_dir(self) -> Path:
+        return self.data_dir / "moodle"
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -83,10 +97,20 @@ def load(env: dict[str, str] | None = None, env_file: Path | None = None) -> Con
     mini_app = (values.get("MINI_APP_URL") or "").strip().rstrip("/") or None
     if mini_app and not mini_app.startswith("https://"):
         mini_app = None
+    try:
+        sync_minutes = max(0, int((values.get("MOODLE_SYNC_MINUTES") or "0").strip()))
+    except ValueError:
+        sync_minutes = 0
+    moodle_url = (values.get("MOODLE_DEFAULT_URL") or "https://masofaviy.tstu.uz").strip().rstrip("/")
     return Config(
         token=token,
         access=Access.parse(values.get("ALLOWED_CHAT_IDS", "")),
         data_dir=data_dir,
         api_base=(values.get("TELEGRAM_API_BASE") or "").strip().rstrip("/") or None,
         mini_app_url=mini_app,
+        gemini_api_key=(values.get("GEMINI_API_KEY") or "").strip() or None,
+        gemini_model=(values.get("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash",
+        moodle_default_url=moodle_url or "https://masofaviy.tstu.uz",
+        moodle_secret_key=(values.get("MOODLE_SECRET_KEY") or "").strip(),
+        moodle_sync_minutes=sync_minutes,
     )
