@@ -36,11 +36,11 @@ from daftar.store import Store
 log = logging.getLogger(__name__)
 
 _LETTERS = "ABCDEFGHIJ"
-_FAILS = (MoodleError, ValueError, aiohttp.ClientError, TimeoutError)
+MOODLE_FAILS = (MoodleError, ValueError, aiohttp.ClientError, TimeoutError)
 _PHOTO_TYPES = ("image/png", "image/jpeg", "image/webp")
 
 
-def _reason(exc: Exception) -> str:
+def fail_reason(exc: Exception) -> str:
     return str(exc) if isinstance(exc, (MoodleError, ValueError)) else "Moodle bilan aloqa uzildi, qayta urinib ko'ring."
 
 
@@ -241,8 +241,8 @@ async def cb_start(
             reply_markup=kb.as_markup(),
         )
         return
-    except _FAILS as exc:
-        await bot.send_message(chat_id, f"❌ Test ochilmadi: {_reason(exc)}")
+    except MOODLE_FAILS as exc:
+        await bot.send_message(chat_id, f"❌ Test ochilmadi: {fail_reason(exc)}")
         return
 
     session = ActiveQuizSession(
@@ -345,8 +345,8 @@ async def cb_next(
     except CaptchaBlockedError as exc:
         await bot.send_message(chat_id, f"🛑 {exc}")
         return
-    except _FAILS as exc:
-        await bot.send_message(chat_id, f"❌ Javoblarni saqlashda xato: {_reason(exc)}")
+    except MOODLE_FAILS as exc:
+        await bot.send_message(chat_id, f"❌ Javoblarni saqlashda xato: {fail_reason(exc)}")
         return
     finally:
         session.busy = False
@@ -407,8 +407,8 @@ async def cb_finish_yes(
     except CaptchaBlockedError as exc:
         await bot.send_message(chat_id, f"🛑 {exc}")
         return
-    except _FAILS as exc:
-        await bot.send_message(chat_id, f"❌ Testni yakunlashda xato: {_reason(exc)}")
+    except MOODLE_FAILS as exc:
+        await bot.send_message(chat_id, f"❌ Testni yakunlashda xato: {fail_reason(exc)}")
         return
     finally:
         session.busy = False

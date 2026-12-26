@@ -25,10 +25,14 @@ def update_ids(update: Update) -> tuple[int | None, int | None]:
 
 
 class AccessMiddleware(BaseMiddleware):
-    """Oq ro'yxatda yo'q chat yoki foydalanuvchi — butunlay jimlik (javob ham, xato ham yo'q)."""
+    """Oq ro'yxatda yo'q chat yoki foydalanuvchi — butunlay jimlik (javob ham, xato ham yo'q).
 
-    def __init__(self, access: Access) -> None:
+    Oq ro'yxatdan tashqari faqat bot egasi profil biriktirgan odamlar (`is_member`) kiradi.
+    """
+
+    def __init__(self, access: Access, is_member: Callable[[int], bool] = lambda _: False) -> None:
         self.access = access
+        self.is_member = is_member
 
     async def __call__(
         self,
@@ -39,7 +43,7 @@ class AccessMiddleware(BaseMiddleware):
         assert isinstance(event, Update)
         chat_id, user_id = update_ids(event)
         ids = [i for i in (chat_id, user_id) if i is not None]
-        if not ids or not self.access.allows(*ids):
+        if not ids or not all(self.access.allows(i) or self.is_member(i) for i in ids):
             log.info("ruxsatsiz update o'tkazib yuborildi: chat=%s user=%s", chat_id, user_id)
             return None
         return await handler(event, data)

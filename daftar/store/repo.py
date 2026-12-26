@@ -304,6 +304,23 @@ class Store:
                     (notebook_id, edit.at, edit.label, _dump_changes(edit.before), edit.added_sides),
                 )
 
+    # — a'zolar: bot egasi profil biriktirgan odamlar (ALLOWED_CHAT_IDS dan tashqari) —
+
+    def is_member(self, tg_id: int) -> bool:
+        return self.conn.execute("SELECT 1 FROM members WHERE tg_id = ?", (tg_id,)).fetchone() is not None
+
+    def members(self) -> list[int]:
+        return [row["tg_id"] for row in self.conn.execute("SELECT tg_id FROM members ORDER BY added_at")]
+
+    def add_member(self, tg_id: int, added_by: int) -> None:
+        self.conn.execute(
+            "INSERT INTO members (tg_id, added_by, added_at) VALUES (?, ?, ?) ON CONFLICT(tg_id) DO NOTHING",
+            (tg_id, added_by, time.time()),
+        )
+
+    def remove_member(self, tg_id: int) -> None:
+        self.conn.execute("DELETE FROM members WHERE tg_id = ?", (tg_id,))
+
 
 def _dump_changes(changes: list[SideChange]) -> str:
     return json.dumps([{"idx": c.idx, "text": c.text, "style": c.style} for c in changes], ensure_ascii=False)
@@ -326,6 +343,7 @@ def _moodle_profile(row: sqlite3.Row) -> MoodleProfile:
         last_sync_at=row["last_sync_at"],
         last_error=row["last_error"],
         updated_at=row["updated_at"],
+        full_name=row["full_name"],
     )
 
 
@@ -383,8 +401,8 @@ def _attach_moodle_methods() -> None:
         self.conn.execute(
             """INSERT INTO moodle_profiles
                    (chat_id, base_url, username, secret, ws_token, subject_filter,
-                    enabled, last_sync_at, last_error, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    enabled, last_sync_at, last_error, updated_at, full_name)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(chat_id) DO UPDATE SET
                    base_url = excluded.base_url,
                    username = excluded.username,
@@ -394,7 +412,8 @@ def _attach_moodle_methods() -> None:
                    enabled = excluded.enabled,
                    last_sync_at = excluded.last_sync_at,
                    last_error = excluded.last_error,
-                   updated_at = excluded.updated_at""",
+                   updated_at = excluded.updated_at,
+                   full_name = excluded.full_name""",
             (
                 profile.chat_id,
                 profile.base_url.rstrip("/"),
@@ -406,6 +425,7 @@ def _attach_moodle_methods() -> None:
                 profile.last_sync_at,
                 profile.last_error,
                 now,
+                profile.full_name,
             ),
         )
 

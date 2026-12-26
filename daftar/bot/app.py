@@ -26,7 +26,7 @@ def create_bot(config: Config, session: BaseSession | None = None) -> Bot:
 
 def create_dispatcher(config: Config, store: Store) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage(), store=store, config=config)
-    dp.update.outer_middleware(AccessMiddleware(config.access))
+    dp.update.outer_middleware(AccessMiddleware(config.access, store.is_member))
     dp.update.outer_middleware(ChatQueue())
     for router in routers():
         dp.include_router(router)

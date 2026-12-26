@@ -164,17 +164,21 @@ def test_store_moodle_and_96_sheet_course_notebook(tmp_path: Path):
 
 
 def test_bot_moodle_menu_and_setup(tmp_path: Path):
+    from dataclasses import replace
+
+    from tests.fake_moodle import PASSWORD, USER, FakeMoodle
     from tests.test_bot import OWNER, Harness, texts
 
-    h = Harness(tmp_path)
-    assert "ulanmagan" in texts(h.text(ui.L.moodle))
-    h.press(MoodleCb(action="setup").pack())
-    h.text(".")
-    h.text("test-user")
-    reply = h.text("test-password")
-    assert "saqlandi" in texts(reply)
-    profile = h.store.moodle_profile(OWNER)  # type: ignore[attr-defined]
-    assert profile is not None
-    assert profile.username == "test-user"
-    assert profile.secret.startswith("enc1:")
-    assert "test-password" not in profile.secret
+    with FakeMoodle() as site:
+        h = Harness(tmp_path)
+        h.dp["config"] = replace(h.dp["config"], moodle_default_url=site.url)
+        assert "ulanmagan" in texts(h.text(ui.L.moodle))
+        h.press(MoodleCb(action="setup").pack())
+        h.text(".")  # standart manzil
+        h.text(USER)
+        h.text(PASSWORD)
+        assert "sizga biriktirildi" in texts(h.press(MoodleCb(action="attach_self").pack()))
+        profile = h.store.moodle_profile(OWNER)  # type: ignore[attr-defined]
+        assert profile is not None
+        assert (profile.username, profile.base_url) == (USER, site.url)
+        assert profile.secret.startswith("enc1:") and PASSWORD not in profile.secret

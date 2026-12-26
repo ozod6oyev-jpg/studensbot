@@ -16,12 +16,16 @@ from urllib.parse import unquote, urlparse
 import aiohttp
 
 from daftar.moodle.parser import (
+    MoodleAccount,
     ParsedCourse,
     ParsedItem,
+    parse_ajax_courses,
     parse_assignment_html,
     parse_course_items_html,
     parse_courses_html,
     parse_login_form,
+    parse_profile_html,
+    parse_sesskey,
 )
 from daftar.moodle.quiz import (
     QuizPage,
@@ -108,7 +112,37 @@ class MoodleClient:
         if "login/index.php" in after_url or "loginerrormessage" in body.lower():
             raise MoodleError("Moodle login yoki parol noto'g'ri, yoki sessiya ochilmadi.")
 
+    async def fetch_account(self) -> MoodleAccount:
+        """Kirgan foydalanuvchining profili va kurslari."""
+        body, _ = await self._get_text(f"{self.base_url}/user/profile.php")
+        account = parse_profile_html(body)
+        account.courses = await self.fetch_courses()
+        return account
+
+    async def _ajax_courses(self) -> list[ParsedCourse] | None:
+        """Moodle 4 da kurslar sahifada yo'q — sayt ularni shu so'rov bilan yuklaydi."""
+        method = "core_course_get_enrolled_courses_by_timeline_classification"
+        body, _ = await self._get_text(f"{self.base_url}/my/")
+        sesskey = parse_sesskey(body)
+        if not sesskey:
+            return None
+        args = {"offset": 0, "limit": 0, "classification": "all", "sort": "fullname"}
+        async with self.session.post(
+            f"{self.base_url}/lib/ajax/service.php",
+            params={"sesskey": sesskey, "info": method},
+            json=[{"index": 0, "methodname": method, "args": args}],
+        ) as resp:
+            if resp.status >= 400:
+                return None
+            try:
+                return parse_ajax_courses(await resp.json(content_type=None), self.base_url)
+            except ValueError:
+                return None
+
     async def fetch_courses(self) -> list[ParsedCourse]:
+        courses = await self._ajax_courses()
+        if courses is not None:
+            return courses
         candidates = (
             f"{self.base_url}/my/courses.php",
             f"{self.base_url}/my/",

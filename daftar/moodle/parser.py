@@ -257,3 +257,58 @@ def extract_file_text(path: Path, max_chars: int = 8000) -> str:
         except Exception:
             return ""
     return ""
+
+
+@dataclass
+class MoodleAccount:
+    """Saytga kirgan foydalanuvchining o'z profili."""
+
+    full_name: str = ""
+    details: list[tuple[str, str]] = field(default_factory=list)
+    courses: list[ParsedCourse] = field(default_factory=list)
+
+
+def _plain(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def parse_profile_html(page_html: str) -> MoodleAccount:
+    """`/user/profile.php`: ism va «Email», «Shahar», «Oxirgi kirish» kabi qatorlar."""
+    account = MoodleAccount()
+    for pattern in (
+        r'<span[^>]+class="[^"]*\busertext\b[^"]*"[^>]*>(.*?)</span>',
+        r'class="[^"]*\bpage-header-headings\b[^"]*"[^>]*>\s*<h\d[^>]*>(.*?)</h\d>',
+        r"<title>([^:|<]+)",
+    ):
+        m = re.search(pattern, page_html, re.I | re.S)
+        if m and _plain(m.group(1)):
+            account.full_name = _plain(m.group(1))[:120]
+            break
+    for m in re.finditer(r"<dt\b[^>]*>(.*?)</dt>\s*<dd\b[^>]*>(.*?)</dd>", page_html, re.I | re.S):
+        label, value = _plain(m.group(1)), _plain(m.group(2))
+        if label and value and "/course=" not in m.group(2) and "course=" not in m.group(2):
+            account.details.append((label[:60], value[:200]))
+    return account
+
+
+def parse_sesskey(page_html: str) -> str:
+    m = re.search(r'"sesskey"\s*:\s*"(\w+)"', page_html) or re.search(r"[?&;]sesskey=(\w+)", page_html)
+    return m.group(1) if m else ""
+
+
+def parse_ajax_courses(payload: object, base_url: str) -> list[ParsedCourse] | None:
+    """Moodle 4 kurslar ro'yxati (AJAX javobi); javob xato bo'lsa — `None`."""
+    try:
+        reply = payload[0]  # type: ignore[index]
+        if reply["error"]:
+            return None
+        return [
+            ParsedCourse(
+                course_id=int(c["id"]),
+                fullname=_plain(html.unescape(c["fullname"]))[:140],
+                url=f"{base_url}/course/view.php?id={int(c['id'])}",
+            )
+            for c in reply["data"]["courses"]
+        ]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None

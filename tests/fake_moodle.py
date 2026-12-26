@@ -7,6 +7,7 @@ eskisi rad etiladi; vaqt cheklangan test boshlashdan oldin tasdiqlash sahifasini
 from __future__ import annotations
 
 import base64
+import json
 import secrets
 import threading
 from http.cookies import SimpleCookie
@@ -172,7 +173,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         key = f'<input type="hidden" name="sesskey" value="{session["sesskey"]}" />'
         if url.path in ("/my/", "/my/courses.php"):
-            self._send(f'<a class="coursename" href="{m.url}/course/view.php?id={COURSE}">Oliy matematika</a>')
+            # Moodle 4: kurslar HTML da yo'q, brauzer ularni AJAX bilan oladi
+            self._send(f'<script>M.cfg = {{"wwwroot":"{m.url}","sesskey":"{session["sesskey"]}","theme":"boost"}};</script>')
+        elif url.path == "/user/profile.php":
+            self._send(
+                "<title>Ali Valiyev: Public profile | TDTU</title>"
+                '<div class="page-header-headings"><h1 class="h2 mb-0">Ali Valiyev</h1></div>'
+                '<li class="contentnode"><dl><dt>Email address</dt><dd><a href="mailto:x">&#97;li@example.uz</a></dd></dl></li>'
+                '<li class="contentnode"><dl><dt>City/town</dt><dd>Toshkent</dd></dl></li>'
+                f'<li class="contentnode"><dl><dt>Course profiles</dt><dd><ul><li><a href="{m.url}/user/view.php?id=9'
+                f'&amp;course={COURSE}">Oliy matematika</a></li></ul></dd></dl></li>'
+            )
         elif url.path == "/course/view.php":
             self._send(
                 f'<ul><li class="activity quiz modtype_quiz" id="module-{QUIZ}"><a class="aalink" '
@@ -238,6 +249,12 @@ class _Handler(BaseHTTPRequestHandler):
         session = self._session()
         if session is None:
             self._go("/login/index.php")
+            return
+        if path == "/lib/ajax/service.php":
+            ok = parse_qs(urlparse(self.path).query).get("sesskey") == [session["sesskey"]]
+            courses = [{"id": COURSE, "fullname": "Oliy matematika"}]
+            reply = {"error": False, "data": {"courses": courses, "nextoffset": 1}} if ok else {"error": True}
+            self._send(json.dumps([reply]), ctype="application/json")
             return
         if form.get("sesskey") != session["sesskey"]:
             m.rejected.append(path)

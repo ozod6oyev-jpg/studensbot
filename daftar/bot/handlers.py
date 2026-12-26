@@ -18,8 +18,10 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from daftar.bot import ui
+from daftar.bot.moodle import enter_profile
 from daftar.bot.moodle import router as moodle_router
 from daftar.bot.send import send_book, send_sides
+from daftar.config import Config
 from daftar.engine.fonts import LIBRARY
 from daftar.engine.style import INKS
 from daftar.notebook import MAX_CHARS, SUBJECTS, Position, paper_for, write
@@ -50,9 +52,10 @@ def own(store: Store, chat_id: int, notebook_id: str) -> Notebook | None:
 # ============================================================================ menyu
 
 
-async def start(message: Message, state: FSMContext) -> None:
+async def start(message: Message, state: FSMContext, store: Store, config: Config) -> None:
     await state.clear()
     await message.answer(ui.welcome(), reply_markup=ui.main_keyboard())
+    await enter_profile(message, store, config)
 
 
 async def help_(message: Message, state: FSMContext) -> None:

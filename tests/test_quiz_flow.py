@@ -29,6 +29,7 @@ def connect(tmp_path: Path, site: FakeMoodle) -> Harness:
     h.press(MoodleCb(action="setup").pack())
     for line in (site.url, USER, PASSWORD):
         h.text(line)
+    h.press(MoodleCb(action="attach_self").pack())
     calls = h.press(MoodleCb(action="sync").pack())
     assert "Testni chatda yechish" in buttons(calls)
     return h

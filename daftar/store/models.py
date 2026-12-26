@@ -152,6 +152,7 @@ class MoodleProfile:
     last_sync_at: float | None = None
     last_error: str | None = None
     updated_at: float = 0.0
+    full_name: str = ""
 
 
 @dataclass

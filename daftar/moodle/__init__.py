@@ -2,6 +2,7 @@
 
 from daftar.moodle.client import CaptchaBlockedError, MoodleClient, MoodleError, QuizConfirmNeeded
 from daftar.moodle.parser import (
+    MoodleAccount,
     ParsedAttachment,
     ParsedCourse,
     ParsedItem,
@@ -25,6 +26,7 @@ from daftar.moodle.sync import SyncResult, ensure_course_notebook, format_item_n
 
 __all__ = [
     "CaptchaBlockedError",
+    "MoodleAccount",
     "MoodleClient",
     "MoodleError",
     "ParsedAttachment",

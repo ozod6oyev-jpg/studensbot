@@ -91,6 +91,15 @@ MIGRATIONS: list[str] = [
     CREATE INDEX moodle_items_by_course ON moodle_items (chat_id, moodle_course_id, kind);
     CREATE INDEX moodle_items_by_status ON moodle_items (chat_id, status);
     """,
+    # 3 — bot egasi Moodle profilini boshqa odamning Telegram ID siga biriktiradi
+    """
+    ALTER TABLE moodle_profiles ADD COLUMN full_name TEXT NOT NULL DEFAULT '';
+    CREATE TABLE members (
+        tg_id     INTEGER PRIMARY KEY,
+        added_by  INTEGER NOT NULL,
+        added_at  REAL NOT NULL
+    );
+    """,
 ]
 
 
