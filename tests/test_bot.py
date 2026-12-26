@@ -344,3 +344,9 @@ def test_guide_button_sends_pictures(h: Harness):
 def test_unclear_maths_is_reported_after_writing(h: Harness):
     h.store.set_active(OWNER, h.store.create_notebook(OWNER, 12, Paper.GRID).id)
     assert "Noma'lum buyruq" in texts(h.text(r"a + \foo = 2"))
+
+
+def test_main_menu_can_be_collapsed():
+    # is_persistent=True bo'lsa, Telegram menyuni yopib-ochadigan tugmani ko'rsatmaydi
+    keyboard = ui.main_keyboard()
+    assert not keyboard.is_persistent and keyboard.resize_keyboard

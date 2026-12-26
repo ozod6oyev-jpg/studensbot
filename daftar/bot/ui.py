@@ -38,7 +38,6 @@ def main_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(text=L.moodle), KeyboardButton(text=L.help)],
         ],
         resize_keyboard=True,
-        is_persistent=True,
     )
 
 
