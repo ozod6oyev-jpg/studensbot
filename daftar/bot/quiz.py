@@ -414,6 +414,7 @@ async def cb_finish_yes(
         session.busy = False
 
     clear_session(chat_id)
+    store.set_site_status(chat_id, session.item_id, "finished")  # bahosi keyingi sinxronlashda keladi
     await bot.send_message(chat_id, f"🏁 {session.title} — natija:\n\n{summary}")
 
 

@@ -231,7 +231,8 @@ def books_keyboard(notebooks: list[Notebook], active_id: str | None) -> InlineKe
     return kb.as_markup()
 
 
-def card_keyboard(notebook: Notebook) -> InlineKeyboardMarkup:
+def card_keyboard(notebook: Notebook, course: bool = False) -> InlineKeyboardMarkup:
+    """`course` — Moodle fanining daftari: orqaga tugmasi daftarlarga emas, fanlarga qaytaradi."""
     kb = InlineKeyboardBuilder()
     kb.button(text="✍️ Shu daftarga yozish", callback_data=Book(action="write", id=notebook.id))
     kb.button(text="👁 Oxirgi bet", callback_data=Book(action="last", id=notebook.id))
@@ -239,7 +240,10 @@ def card_keyboard(notebook: Notebook) -> InlineKeyboardMarkup:
     kb.button(text="↩️ Qaytarish", callback_data=Book(action="undo", id=notebook.id))
     kb.button(text="✏️ Nomini o'zgartirish", callback_data=Book(action="rename", id=notebook.id))
     kb.button(text="🗑 O'chirish", callback_data=Book(action="delete", id=notebook.id))
-    kb.button(text="⬅️ Daftarlar", callback_data=Book(action="list"))
+    kb.button(
+        text="⬅️ Fanlar" if course else "⬅️ Daftarlar",
+        callback_data=Book(action="list", id=notebook.id if course else ""),
+    )
     kb.adjust(2, 2, 2, 1)
     return kb.as_markup()
 

@@ -190,7 +190,10 @@ class MoodleItem:
     opens_at: str | None = None
     closes_at: str | None = None
     status: str = "new"
-    """new | notified | in_progress | done"""
+    """Chatdagi holat: new (hali ochilmagan) | notified"""
     attachments: list[MoodleAttachment] = field(default_factory=list)
     ai_summary: str | None = None
     updated_at: float = 0.0
+    site_status: str = ""
+    """Saytdagi holat (`daftar.moodle.status`); bo'sh — hali yuklanmagan."""
+    site_grade: str = ""

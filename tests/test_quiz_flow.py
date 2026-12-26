@@ -12,7 +12,7 @@ from aiogram.methods import EditMessageText, SendMessage, SendPhoto, TelegramMet
 from daftar.bot import ui
 from daftar.bot.moodle import MoodleCb
 from daftar.bot.quiz import QuizCb, clear_session, get_session
-from tests.fake_moodle import PASSWORD, QUIZ, USER, FakeMoodle
+from tests.fake_moodle import COURSE, PASSWORD, QUIZ, USER, FakeMoodle
 from tests.test_bot import OWNER, Harness, sent
 
 
@@ -31,7 +31,15 @@ def connect(tmp_path: Path, site: FakeMoodle) -> Harness:
         h.text(line)
     h.press(MoodleCb(action="attach_self").pack())
     calls = h.press(MoodleCb(action="sync").pack())
-    assert "Testni chatda yechish" in buttons(calls)
+    assert sent(calls, SendMessage) == [], "sinxronlash chatni topshiriqlar bilan to'ldirmasin"
+    assert "📘 Oliy matematika · 1" in buttons(calls)
+    assert "1. 🆕 🧪 1-oraliq test" in texts(h.press(MoodleCb(action="open_course", id=COURSE).pack()))
+    agenda = h.press(MoodleCb(action="agenda", value="open").pack())
+    assert "🟢 Hozir ochiq topshiriqlar (1)" in texts(agenda)
+    assert "1. 🧪 1-oraliq test · Oliy matematika" in buttons(agenda)
+    assert "Testni chatda yechish" in buttons(h.press(MoodleCb(action="open_item", id=QUIZ).pack()))
+    assert "❌ ishlanmagan" in texts(h.press(MoodleCb(action="open_course", id=COURSE).pack()))
+    assert "🆕" not in texts(h.press(MoodleCb(action="open_course", id=COURSE).pack()))
     return h
 
 
@@ -85,6 +93,27 @@ def test_whole_quiz_reaches_chat_and_answers_reach_moodle(tmp_path: Path):
         assert site.finished and site.rejected == []
         assert "5.00 out of 5.00" in result
         assert get_session(OWNER) is None
+
+        course = MoodleCb(action="open_course", id=COURSE).pack()
+        assert "✅ ishlangan\n" in texts(h.press(course))
+        assert "ochiq topshiriq yo'q" in texts(h.press(MoodleCb(action="sync").pack()))
+        assert "✅ ishlangan: 5 / 5" in texts(h.press(course))
+
+
+def test_course_notebook_goes_back_to_subjects(tmp_path: Path):
+    with FakeMoodle() as site:
+        h = connect(tmp_path, site)
+    course = h.store.moodle_course(OWNER, COURSE)  # type: ignore[attr-defined]
+    card = h.press(ui.Book(action="open", id=course.notebook_id).pack())
+    assert "⬅️ Fanlar" in buttons(card) and "⬅️ Daftarlar" not in buttons(card)
+    subjects = h.press(ui.Book(action="list", id=course.notebook_id).pack())
+    assert "fanlar bo'yicha" in texts(subjects) and "📘 Oliy matematika · 1" in buttons(subjects)
+
+    h.press(ui.NewBook(subject="fizika", sheets=12).pack())
+    own = h.store.active(OWNER)
+    assert own is not None
+    assert "⬅️ Daftarlar" in buttons(h.press(ui.Book(action="open", id=own.id).pack()))
+    assert "Daftarlaringiz" in texts(h.press(ui.Book(action="list").pack()))
 
 
 def test_wrong_answers_are_sent_as_chosen(tmp_path: Path):

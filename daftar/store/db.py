@@ -100,6 +100,15 @@ MIGRATIONS: list[str] = [
         added_at  REAL NOT NULL
     );
     """,
+    # 4 — sahifadan noto'g'ri o'qilgan sanalar («course index», «s: Tuesday, ...») tozalanadi; saytdagi holat
+    """
+    UPDATE moodle_items SET opens_at = NULL WHERE opens_at NOT GLOB '*[0-9][0-9][0-9][0-9]*';
+    UPDATE moodle_items SET closes_at = NULL WHERE closes_at NOT GLOB '*[0-9][0-9][0-9][0-9]*';
+    UPDATE moodle_items SET opens_at = substr(opens_at, 4) WHERE opens_at LIKE 's: %';
+    UPDATE moodle_items SET closes_at = substr(closes_at, 4) WHERE closes_at LIKE 's: %';
+    ALTER TABLE moodle_items ADD COLUMN site_status TEXT NOT NULL DEFAULT '';
+    ALTER TABLE moodle_items ADD COLUMN site_grade TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 

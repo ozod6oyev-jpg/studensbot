@@ -18,7 +18,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from daftar.bot import ui
-from daftar.bot.moodle import enter_profile
+from daftar.bot.moodle import enter_profile, show_board
 from daftar.bot.moodle import router as moodle_router
 from daftar.bot.send import send_book, send_sides
 from daftar.config import Config
@@ -123,10 +123,13 @@ async def settings_menu(message: Message, state: FSMContext, store: Store) -> No
 # ============================================================================ daftarlar
 
 
-async def cb_list(query: CallbackQuery, store: Store) -> None:
+async def cb_list(query: CallbackQuery, callback_data: ui.Book, store: Store) -> None:
     chat = query.message.chat.id  # type: ignore[union-attr]
     notebooks = store.notebooks(chat)
     await query.answer()
+    if callback_data.id and store.is_course_notebook(callback_data.id):
+        await show_board(query.message, store)  # type: ignore[arg-type]
+        return
     if not notebooks:
         await edit(query.message, "📚 Hali daftar yo'q. Qaysi fandan boshlaymiz?", ui.subjects_keyboard())  # type: ignore[arg-type]
         return
@@ -147,7 +150,7 @@ async def cb_open(query: CallbackQuery, callback_data: ui.Book, store: Store) ->
     await edit(
         query.message,
         ui.card_text(notebook, store.active_id(chat) == notebook.id),
-        ui.card_keyboard(notebook),
+        ui.card_keyboard(notebook, store.is_course_notebook(notebook.id)),
     )  # type: ignore[arg-type]
 
 
@@ -230,7 +233,7 @@ async def got_rename(message: Message, state: FSMContext, store: Store) -> None:
     note = f"\n📄 Qog'ozi fanga moslandi: {ui.PAPER_LONG[paper]}." if changed else ""
     renamed = store.notebook(notebook.id)
     assert renamed is not None
-    await message.answer(f"✅ Yangi nom: «{renamed.title}»{note}", reply_markup=ui.card_keyboard(renamed))
+    await message.answer(f"✅ Yangi nom: «{renamed.title}»{note}", reply_markup=ui.card_keyboard(renamed, store.is_course_notebook(renamed.id)))
 
 
 async def cb_delete(query: CallbackQuery, callback_data: ui.Book, store: Store) -> None:

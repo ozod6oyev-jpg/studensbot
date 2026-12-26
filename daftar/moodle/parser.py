@@ -11,6 +11,9 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 from xml.etree import ElementTree as ET
 
+from daftar.moodle.dates import DATE_PATTERN
+from daftar.moodle.status import read_site_status
+
 _WS = re.compile(r"\s+")
 _COURSE_ID = re.compile(r"/course/view\.php\?[^#]*\bid=(\d+)")
 _MOD_LINK = re.compile(r"/mod/(assign|quiz|resource)/view\.php\?[^#]*\bid=(\d+)")
@@ -50,6 +53,8 @@ class ParsedItem:
     description: str = ""
     opens_at: str | None = None
     closes_at: str | None = None
+    site_status: str = ""
+    site_grade: str = ""
     attachments: list[ParsedAttachment] = field(default_factory=list)
 
 
@@ -174,17 +179,15 @@ def _strip_tags(fragment: str) -> str:
     return "\n".join(line for line in lines if line).strip()
 
 
-_OPEN_LABELS = r"(?:Opened|Open|Allow submissions from|Ochilgan|Ochiladi|Открыто|Разрешить сдачу с)"
-_CLOSE_LABELS = r"(?:Due|Closed|Close|Cut-off date|Tugaydi|Yopiladi|Topshirish muddati|Срок сдачи|Закрыто)"
+_OPEN_LABELS = r"(?:Opened|Opens|Open|Allow submissions from|Ochilgan|Ochiladi|Открыто|Разрешить сдачу с)"
+_CLOSE_LABELS = r"(?:Due|Closed|Closes|Close|Cut-off date|Tugaydi|Yopiladi|Topshirish muddati|Срок сдачи|Закрыто)"
 
 
 def _extract_date_for(text: str, label_pattern: str) -> str | None:
-    pattern = re.compile(rf"{label_pattern}\s*:?\s*([^\n|]+)", re.IGNORECASE)
-    match = pattern.search(text)
-    if not match:
-        return None
-    value = _clean_text(match.group(1))
-    return value[:100] if value else None
+    # Yorliqdan keyin faqat hafta kuni va sana kelishi mumkin: «Open course index» sana emas
+    pattern = rf"\b{label_pattern}\s*:?\s*(?:[^\W\d]+,?\s+)?({DATE_PATTERN})"
+    match = re.search(pattern, text, re.IGNORECASE)
+    return _clean_text(match.group(1)) if match else None
 
 
 def parse_assignment_html(
@@ -211,6 +214,7 @@ def parse_assignment_html(
     plain = _strip_tags(page_html)
     opens_at = _extract_date_for(plain, _OPEN_LABELS)
     closes_at = _extract_date_for(plain, _CLOSE_LABELS)
+    site_status, site_grade = read_site_status(page_html, kind)
 
     collector = _LinkCollector()
     collector.feed(page_html)
@@ -236,6 +240,8 @@ def parse_assignment_html(
         description=description[:4000],
         opens_at=opens_at,
         closes_at=closes_at,
+        site_status=site_status,
+        site_grade=site_grade,
         attachments=attachments,
     )
 

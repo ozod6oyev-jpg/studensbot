@@ -191,8 +191,14 @@ class _Handler(BaseHTTPRequestHandler):
                 '<span class="accesshide"> Quiz</span></span></a></li></ul>'
             )
         elif url.path == "/mod/quiz/view.php":
+            good, total = sum(m.is_right(s) for s in m.slots), len(m.slots)
+            attempts = (
+                f'<table class="generaltable quizattemptsummary"><tr><td>Finished</td><td><a href="{m.url}/mod/quiz/'
+                f'review.php?attempt={ATTEMPT}&amp;cmid={QUIZ}">Review</a></td></tr></table>'
+                f'<div id="feedback" class="box"><h3>Your final grade for this quiz is {good}.00/{total}.00.</h3></div>'
+            )
             self._send(
-                f'<div class="quizinfo"><p>Time limit: 20 mins</p></div><form method="post" '
+                f'<p>Grade to pass: 3.00 out of 5.00</p>{attempts if m.finished else ""}<div class="quizinfo"><p>Time limit: 20 mins</p></div><form method="post" '
                 f'action="{m.url}/mod/quiz/startattempt.php"><input type="hidden" name="cmid" value="{QUIZ}" />{key}'
                 '<button type="submit">Attempt quiz</button></form>'
             )

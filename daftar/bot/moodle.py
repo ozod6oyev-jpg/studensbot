@@ -10,13 +10,23 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from daftar.bot import ui
+from daftar.bot.moodle_board import (
+    CourseBoard,
+    MoodleCb,
+    agenda_view,
+    board_keyboard,
+    board_text,
+    build_board,
+    course_keyboard,
+    course_text,
+    sort_boards,
+)
 from daftar.bot.quiz import MOODLE_FAILS, QuizCb, fail_reason
 from daftar.bot.quiz import router as quiz_router
 from daftar.config import Config
@@ -24,7 +34,6 @@ from daftar.moodle import (
     CaptchaBlockedError,
     MoodleAccount,
     MoodleClient,
-    MoodleError,
     format_item_notification,
     reveal_secret,
     seal_secret,
@@ -40,14 +49,6 @@ class MoodleSetup(StatesGroup):
     username = State()
     password = State()
     tg_id = State()
-
-
-class MoodleCb(CallbackData, prefix="mdl"):
-    action: str
-    """menu | setup | sync | courses | filter | open_course | open_item | delete | delete_yes
-    | attach_self | profiles | open_profile | detach | detach_yes (oxirgi beshtasi — faqat bot egasiga)"""
-    id: int = 0
-    value: str = ""
 
 
 def is_owner(config: Config, chat_id: int) -> bool:
@@ -138,34 +139,6 @@ def _menu_keyboard(profile: MoodleProfile | None, owner: bool = False) -> Inline
     if owner:
         kb.button(text="👥 Profillar", callback_data=MoodleCb(action="profiles"))
     kb.adjust(2, 2, 1)
-    return kb.as_markup()
-
-
-def _courses_keyboard(courses: list[MoodleCourse]) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    for course in courses[:20]:
-        mark = "📓 " if course.notebook_id else "📘 "
-        kb.button(
-            text=f"{mark}{course.fullname[:32]}",
-            callback_data=MoodleCb(action="open_course", id=course.moodle_course_id),
-        )
-    kb.button(text="⬅️ Moodle", callback_data=MoodleCb(action="menu"))
-    kb.adjust(1)
-    return kb.as_markup()
-
-
-def _course_keyboard(course: MoodleCourse, items: list[MoodleItem]) -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    if course.notebook_id:
-        kb.button(text="📓 Kurs daftarini ochish", callback_data=ui.Book(action="open", id=course.notebook_id))
-    for item in items[:15]:
-        icon = "📝" if item.kind == "assign" else "🧪" if item.kind == "quiz" else "📄"
-        kb.button(
-            text=f"{icon} {item.title[:30]}",
-            callback_data=MoodleCb(action="open_item", id=item.moodle_item_id),
-        )
-    kb.button(text="⬅️ Kurslar", callback_data=MoodleCb(action="courses"))
-    kb.adjust(1)
     return kb.as_markup()
 
 
@@ -410,7 +383,7 @@ async def cb_filter(query: CallbackQuery, callback_data: MoodleCb, store: Store)
     )
 
 
-async def cb_sync(query: CallbackQuery, store: Store, config: Config, bot: Bot) -> None:
+async def cb_sync(query: CallbackQuery, store: Store, config: Config) -> None:
     await query.answer("Sinxronlanmoqda...")
     if query.message is None:
         return
@@ -432,21 +405,27 @@ async def cb_sync(query: CallbackQuery, store: Store, config: Config, bot: Bot) 
     except CaptchaBlockedError as exc:
         await _edit(query.message, f"🛑 {exc}", _menu_keyboard(profile))
         return
-    except (MoodleError, ValueError) as exc:
-        await _edit(query.message, f"❌ Sinxronlash xatosi: {exc}", _menu_keyboard(profile))
+    except MOODLE_FAILS as exc:
+        await _edit(query.message, f"❌ Sinxronlash xatosi: {fail_reason(exc)}", _menu_keyboard(profile))
         return
 
-    lines = [
-        "✅ Sinxronlash yakunlandi!",
-        f"• Kurslar: {result.courses_synced}",
-        f"• Yangi 96 varaqli daftarlar: {len(result.notebooks_created)}",
-        f"• Yangi topshiriq/testlar: {len(result.new_items)}",
-    ]
+    header = f"✅ Sinxronlandi: {result.courses_synced} ta fan, yangi topshiriq va testlar: {len(result.new_items)}"
     if result.errors:
-        lines.append(f"• Ogohlantirishlar: {len(result.errors)}")
-    await _edit(query.message, "\n".join(lines), _menu_keyboard(profile))
-    for course, item in result.new_items:
-        await send_item_with_files(bot, chat_id, course, item)
+        header += f"\n⚠️ Yuklanmagan narsalar: {len(result.errors)}"
+    await show_board(query.message, store, header)
+
+
+def _boards(store: Store, chat_id: int) -> tuple[list[CourseBoard], int]:
+    """Sinxronlangan fanlar (tartiblangan) va filtr tufayli yuklanmagan fanlar soni."""
+    courses = store.moodle_courses(chat_id)  # type: ignore[attr-defined]
+    synced = [course for course in courses if course.notebook_id]
+    boards = [build_board(c, store.moodle_items(chat_id, c.moodle_course_id)) for c in synced]  # type: ignore[attr-defined]
+    return sort_boards(boards), len(courses) - len(synced)
+
+
+async def show_board(message: Message, store: Store, header: str = "📚 Topshiriqlar — fanlar bo'yicha") -> None:
+    boards, hidden = _boards(store, message.chat.id)
+    await _edit(message, board_text(boards, header, hidden), board_keyboard(boards))
 
 
 async def cb_courses(query: CallbackQuery, store: Store) -> None:
@@ -461,7 +440,16 @@ async def cb_courses(query: CallbackQuery, store: Store) -> None:
             _menu_keyboard(store.moodle_profile(query.message.chat.id)),  # type: ignore[attr-defined]
         )
         return
-    await _edit(query.message, "📚 Moodle kurslari:", _courses_keyboard(courses))
+    await show_board(query.message, store)
+
+
+async def cb_agenda(query: CallbackQuery, callback_data: MoodleCb, store: Store) -> None:
+    await query.answer()
+    if query.message is None:
+        return
+    boards, _ = _boards(store, query.message.chat.id)
+    text, markup = agenda_view(boards, callback_data.value, callback_data.id)
+    await _edit(query.message, text, markup)
 
 
 async def cb_open_course(query: CallbackQuery, callback_data: MoodleCb, store: Store) -> None:
@@ -472,12 +460,8 @@ async def cb_open_course(query: CallbackQuery, callback_data: MoodleCb, store: S
     course = store.moodle_course(chat_id, callback_data.id)  # type: ignore[attr-defined]
     if course is None:
         return
-    items = store.moodle_items(chat_id, course.moodle_course_id)  # type: ignore[attr-defined]
-    lines = [f"📘 {course.fullname}"]
-    if course.notebook_id:
-        lines.append("📓 Alohida 96 varaqli daftar biriktirilgan.")
-    lines.append(f"📌 Topshiriq/testlar soni: {len(items)}")
-    await _edit(query.message, "\n".join(lines), _course_keyboard(course, items))
+    board = build_board(course, store.moodle_items(chat_id, course.moodle_course_id))  # type: ignore[attr-defined]
+    await _edit(query.message, course_text(board), course_keyboard(board))
 
 
 async def cb_open_item(query: CallbackQuery, callback_data: MoodleCb, store: Store, bot: Bot) -> None:
@@ -492,6 +476,8 @@ async def cb_open_item(query: CallbackQuery, callback_data: MoodleCb, store: Sto
     if course is None:
         return
     await send_item_with_files(bot, chat_id, course, item)
+    if item.status == "new":
+        store.set_moodle_item_status(chat_id, item.moodle_item_id, "notified")  # type: ignore[attr-defined]
 
 
 async def cb_delete(query: CallbackQuery) -> None:
@@ -534,6 +520,7 @@ def router() -> Router:
     r.callback_query.register(cb_filter, MoodleCb.filter(F.action == "filter"))
     r.callback_query.register(cb_sync, MoodleCb.filter(F.action == "sync"))
     r.callback_query.register(cb_courses, MoodleCb.filter(F.action == "courses"))
+    r.callback_query.register(cb_agenda, MoodleCb.filter(F.action == "agenda"))
     r.callback_query.register(cb_open_course, MoodleCb.filter(F.action == "open_course"))
     r.callback_query.register(cb_open_item, MoodleCb.filter(F.action == "open_item"))
     r.callback_query.register(cb_delete, MoodleCb.filter(F.action == "delete"))
@@ -557,7 +544,12 @@ async def auto_sync_loop(bot: Bot, store: Store, config: Config) -> None:
                     gemini_api_key=config.gemini_api_key,
                     gemini_model=config.gemini_model,
                 )
-                for course, item in result.new_items:
-                    await send_item_with_files(bot, profile.chat_id, course, item)
+                if result.new_items:
+                    fresh = {course.moodle_course_id for course, _ in result.new_items}
+                    boards = [b for b in _boards(store, profile.chat_id)[0] if b.course.moodle_course_id in fresh]
+                    header = f"🔔 Yangi topshiriq va testlar: {len(result.new_items)}"
+                    await bot.send_message(
+                        profile.chat_id, board_text(boards, header), reply_markup=board_keyboard(boards)
+                    )
             except Exception as exc:
                 log.warning("Moodle avto-sinx xatosi (%s): %s", profile.chat_id, exc)

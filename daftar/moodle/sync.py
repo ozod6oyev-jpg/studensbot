@@ -12,6 +12,7 @@ from daftar.ai.gemini import GeminiError, analyze_item
 from daftar.engine.style import Paper
 from daftar.moodle.client import MoodleClient, MoodleError
 from daftar.moodle.secrets import reveal_secret
+from daftar.moodle.status import is_done, status_label
 from daftar.notebook.subjects import is_exact_science, paper_for
 from daftar.store import (
     MoodleAttachment,
@@ -92,6 +93,8 @@ def format_item_notification(course: MoodleCourse, item: MoodleItem) -> str:
         f"{kind_label}: {course.fullname}",
         f"📌 {item.title}",
     ]
+    if status_label(item):
+        lines.append(f"📍 Holati: {status_label(item)}")
     if item.opens_at:
         lines.append(f"🟢 Ochilgan: {item.opens_at}")
     if item.closes_at:
@@ -210,10 +213,13 @@ async def sync_profile(
                             log.warning("Gemini tahlil xatosi (%s): %s", stored.title, exc)
                             result.errors.append(f"AI ({stored.title}): {exc}")
 
-                    if is_new:
+                    if detailed.site_status:  # sahifa ochilmagan bo'lsa, oldingi holat qoladi
+                        stored.site_status, stored.site_grade = detailed.site_status, detailed.site_grade
+                        store.set_site_status(
+                            profile.chat_id, stored.moodle_item_id, detailed.site_status, detailed.site_grade
+                        )
+                    if is_new and not is_done(stored):
                         result.new_items.append((course, stored))
-                        store.set_moodle_item_status(profile.chat_id, stored.moodle_item_id, "notified")  # type: ignore[attr-defined]
-                        stored.status = "notified"
 
         profile.last_sync_at = time.time()
         profile.last_error = None

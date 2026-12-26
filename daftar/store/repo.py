@@ -306,6 +306,17 @@ class Store:
 
     # — a'zolar: bot egasi profil biriktirgan odamlar (ALLOWED_CHAT_IDS dan tashqari) —
 
+    def set_site_status(self, chat_id: int, moodle_item_id: int, site_status: str, grade: str = "") -> None:
+        self.conn.execute(
+            "UPDATE moodle_items SET site_status = ?, site_grade = ? WHERE chat_id = ? AND moodle_item_id = ?",
+            (site_status, grade, chat_id, moodle_item_id),
+        )
+
+    def is_course_notebook(self, notebook_id: str) -> bool:
+        """Daftar Moodle faniga biriktirilganmi?"""
+        query = "SELECT 1 FROM moodle_courses WHERE notebook_id = ?"
+        return self.conn.execute(query, (notebook_id,)).fetchone() is not None
+
     def is_member(self, tg_id: int) -> bool:
         return self.conn.execute("SELECT 1 FROM members WHERE tg_id = ?", (tg_id,)).fetchone() is not None
 
@@ -384,6 +395,8 @@ def _moodle_item(row: sqlite3.Row) -> MoodleItem:
         attachments=attachments,
         ai_summary=row["ai_summary"],
         updated_at=row["updated_at"],
+        site_status=row["site_status"],
+        site_grade=row["site_grade"],
     )
 
 
