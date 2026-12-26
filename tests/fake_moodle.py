@@ -90,6 +90,9 @@ class FakeMoodle:
         self.saved: dict[str, str] = {}
         self.started = self.finished = False
         self.rejected: list[str] = []
+        self.logins = 0
+        self.closes = ""
+        """Test sahifasida ko'rinadigan muddat, masalan «Sunday, 27 December 2026, 11:59 PM»."""
         site = self
 
         class Handler(_Handler):
@@ -197,8 +200,9 @@ class _Handler(BaseHTTPRequestHandler):
                 f'review.php?attempt={ATTEMPT}&amp;cmid={QUIZ}">Review</a></td></tr></table>'
                 f'<div id="feedback" class="box"><h3>Your final grade for this quiz is {good}.00/{total}.00.</h3></div>'
             )
+            closes = f"<div><strong>Closes:</strong> {m.closes}</div>" if m.closes else ""
             self._send(
-                f'<p>Grade to pass: 3.00 out of 5.00</p>{attempts if m.finished else ""}<div class="quizinfo"><p>Time limit: 20 mins</p></div><form method="post" '
+                f'{closes}<p>Grade to pass: 3.00 out of 5.00</p>{attempts if m.finished else ""}<div class="quizinfo"><p>Time limit: 20 mins</p></div><form method="post" '
                 f'action="{m.url}/mod/quiz/startattempt.php"><input type="hidden" name="cmid" value="{QUIZ}" />{key}'
                 '<button type="submit">Attempt quiz</button></form>'
             )
@@ -245,6 +249,7 @@ class _Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
         form = dict(parse_qsl(raw, keep_blank_values=True))  # PHP kabi: takror nomda oxirgisi qoladi
         if path == "/login/index.php":
+            m.logins += 1
             if (form.get("username"), form.get("password")) != (USER, PASSWORD):
                 self._send('<div id="loginerrormessage">Invalid login</div>')
                 return

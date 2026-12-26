@@ -13,6 +13,7 @@ from aiogram.types import BotCommand, MenuButtonCommands, MenuButtonDefault, Men
 
 from daftar import config as config_module
 from daftar.bot.app import create_bot, create_dispatcher
+from daftar.bot.moodle_triggers import Triggers
 from daftar.config import Config
 from daftar.store import Store
 
@@ -55,16 +56,12 @@ async def run() -> None:
             await bot.set_my_commands(COMMANDS, scope=BotCommandScopeChat(chat_id=chat_id))
     await configure_menu_button(bot, config)
     log.info("@%s ishga tushdi (ma'lumotlar: %s)", me.username, config.db_path)
-    sync_task: asyncio.Task[None] | None = None
-    if config.moodle_sync_minutes > 0:
-        from daftar.bot.moodle import auto_sync_loop
-
-        sync_task = asyncio.create_task(auto_sync_loop(bot, store, config))
+    triggers = asyncio.create_task(Triggers(bot, store, config).run())
+    log.info("Triggerlar yoqildi: Moodle har %s daqiqada tekshiriladi", config.moodle_sync_minutes or "—")
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        if sync_task is not None:
-            sync_task.cancel()
+        triggers.cancel()
         store.close()
         await bot.session.close()
 

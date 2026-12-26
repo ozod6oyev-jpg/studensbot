@@ -9,7 +9,7 @@ GEMINI_API_KEY       Gemini AI API kaliti (topshiriq tahlili uchun, ixtiyoriy)
 GEMINI_MODEL         Gemini modeli (standart: gemini-2.5-flash)
 MOODLE_DEFAULT_URL   Moodle manzili (standart: https://masofaviy.tstu.uz)
 MOODLE_SECRET_KEY    Moodle parollarini saqlash uchun kalit (ixtiyoriy)
-MOODLE_SYNC_MINUTES  Avtonom tekshiruv oralig'i daqiqalarda (0 — o'chiq)
+MOODLE_SYNC_MINUTES  Avtonom tekshiruv oralig'i daqiqalarda (standart: 60; 0 — o'chiq)
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ class Config:
     gemini_model: str = "gemini-2.5-flash"
     moodle_default_url: str = "https://masofaviy.tstu.uz"
     moodle_secret_key: str = ""
-    moodle_sync_minutes: int = 0
+    moodle_sync_minutes: int = 60
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -98,9 +98,9 @@ def load(env: dict[str, str] | None = None, env_file: Path | None = None) -> Con
     if mini_app and not mini_app.startswith("https://"):
         mini_app = None
     try:
-        sync_minutes = max(0, int((values.get("MOODLE_SYNC_MINUTES") or "0").strip()))
+        sync_minutes = max(0, int((values.get("MOODLE_SYNC_MINUTES") or "60").strip()))
     except ValueError:
-        sync_minutes = 0
+        sync_minutes = 60
     moodle_url = (values.get("MOODLE_DEFAULT_URL") or "https://masofaviy.tstu.uz").strip().rstrip("/")
     return Config(
         token=token,

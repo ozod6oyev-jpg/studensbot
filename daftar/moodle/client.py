@@ -45,6 +45,10 @@ class MoodleError(RuntimeError):
     """Moodle bilan ishlashdagi umumiy xato."""
 
 
+class MoodleLoginError(MoodleError):
+    """Sayt login yoki parolni qabul qilmadi."""
+
+
 class CaptchaBlockedError(MoodleError):
     """Kirish sahifasida CAPTCHA yoki anti-bot tekshiruvi aniqlandi."""
 
@@ -110,7 +114,7 @@ class MoodleClient:
             body = await resp.text(errors="replace")
             after_url = str(resp.url)
         if "login/index.php" in after_url or "loginerrormessage" in body.lower():
-            raise MoodleError("Moodle login yoki parol noto'g'ri, yoki sessiya ochilmadi.")
+            raise MoodleLoginError("Moodle login yoki parol noto'g'ri, yoki sessiya ochilmadi.")
 
     async def fetch_account(self) -> MoodleAccount:
         """Kirgan foydalanuvchining profili va kurslari."""

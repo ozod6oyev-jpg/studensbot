@@ -1,6 +1,12 @@
 """Moodle integratsiyasi: profil, kurslar, topshiriqlar, fayllar va 96 varaqli daftarlar."""
 
-from daftar.moodle.client import CaptchaBlockedError, MoodleClient, MoodleError, QuizConfirmNeeded
+from daftar.moodle.client import (
+    CaptchaBlockedError,
+    MoodleClient,
+    MoodleError,
+    MoodleLoginError,
+    QuizConfirmNeeded,
+)
 from daftar.moodle.parser import (
     MoodleAccount,
     ParsedAttachment,
@@ -29,6 +35,7 @@ __all__ = [
     "MoodleAccount",
     "MoodleClient",
     "MoodleError",
+    "MoodleLoginError",
     "ParsedAttachment",
     "ParsedCourse",
     "ParsedItem",

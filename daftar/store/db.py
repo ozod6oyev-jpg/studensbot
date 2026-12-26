@@ -109,6 +109,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE moodle_items ADD COLUMN site_status TEXT NOT NULL DEFAULT '';
     ALTER TABLE moodle_items ADD COLUMN site_grade TEXT NOT NULL DEFAULT '';
     """,
+    # 5 — yuborilgan muddat eslatmalari (muddat uzaytirilsa, yangi muddat uchun qayta eslatiladi)
+    """
+    CREATE TABLE moodle_reminders (
+        chat_id         INTEGER NOT NULL,
+        moodle_item_id  INTEGER NOT NULL,
+        closes          TEXT NOT NULL,
+        hours           INTEGER NOT NULL,
+        PRIMARY KEY (chat_id, moodle_item_id, closes)
+    );
+    """,
 ]
 
 

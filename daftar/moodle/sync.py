@@ -127,8 +127,12 @@ async def sync_profile(
     gemini_api_key: str | None = None,
     gemini_model: str = "gemini-2.5-flash",
     include_resources: bool = False,
+    reuse_files: bool = False,
 ) -> SyncResult:
-    """Profilni sinxronlaydi: kurslar → 96 varaqli daftarlar → yangi topshiriqlar → fayl → AI."""
+    """Profilni sinxronlaydi: kurslar → 96 varaqli daftarlar → yangi topshiriqlar → fayl → AI.
+
+    `reuse_files` — oldin yuklangan fayllar qayta yuklanmaydi (avtomatik tekshiruv saytni ortiqcha band qilmasin).
+    """
     result = SyncResult()
     password = reveal_secret(profile.secret, secret_key)
     if not password and not profile.ws_token:
@@ -171,7 +175,12 @@ async def sync_profile(
 
                     saved_attachments: list[MoodleAttachment] = []
                     item_dir = files_dir / str(profile.chat_id) / str(pc.course_id) / str(detailed.item_id)
+                    known = store.moodle_item(profile.chat_id, detailed.item_id) if reuse_files else None  # type: ignore[attr-defined]
+                    saved = {a.url: a for a in known.attachments if a.local_path and Path(a.local_path).is_file()} if known else {}
                     for att in detailed.attachments[:5]:
+                        if att.url in saved:
+                            saved_attachments.append(saved[att.url])
+                            continue
                         local_path: str | None = None
                         mime_type = ""
                         try:
@@ -223,10 +232,10 @@ async def sync_profile(
 
         profile.last_sync_at = time.time()
         profile.last_error = None
-        store.save_moodle_profile(profile)  # type: ignore[attr-defined]
+        store.mark_synced(profile.chat_id, profile.username, profile.last_sync_at, None)
     except Exception as exc:
         profile.last_error = str(exc)[:300]
-        store.save_moodle_profile(profile)  # type: ignore[attr-defined]
+        store.mark_synced(profile.chat_id, profile.username, None, profile.last_error)
         raise
 
     return result

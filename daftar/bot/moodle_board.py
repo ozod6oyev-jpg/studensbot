@@ -23,13 +23,13 @@ PAGE = 10
 
 class MoodleCb(CallbackData, prefix="mdl"):
     action: str
-    """menu | setup | sync | courses | agenda | filter | open_course | open_item | delete | delete_yes
+    """menu | setup | sync | courses | agenda | days | day | begin | filter | open_course | open_item | delete | delete_yes
     | attach_self | profiles | open_profile | detach | detach_yes (oxirgi beshtasi — faqat bot egasiga)"""
     id: int = 0
     value: str = ""
 
 
-def _cut(text: str, limit: int) -> str:
+def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
@@ -116,7 +116,7 @@ def board_text(boards: list[CourseBoard], header: str, hidden: int = 0) -> str:
 
 def _open_button(kb: InlineKeyboardBuilder, number: int, item: MoodleItem, suffix: str = "") -> None:
     """Tugmada topshiriqning nomi turadi: qaysi biri ochilishi bosishdan oldin ko'rinadi."""
-    title = _cut(item.title, 28 if suffix else 45)
+    title = cut(item.title, 28 if suffix else 45)
     kb.button(
         text=f"{number}. {ICONS.get(item.kind, '📄')} {title}{suffix}",
         callback_data=MoodleCb(action="open_item", id=item.moodle_item_id),
@@ -127,9 +127,9 @@ def _item_lines(number: int, item: MoodleItem, now: datetime | None, course: str
     closes = parse_moodle_date(item.closes_at)
     fresh = "🆕 " if item.status == "new" and not is_done(item) else ""
     files = " 📎" if item.attachments else ""
-    lines = [f"{number}. {fresh}{ICONS.get(item.kind, '📄')} {_cut(item.title, 60)}{files}"]
+    lines = [f"{number}. {fresh}{ICONS.get(item.kind, '📄')} {cut(item.title, 60)}{files}"]
     if course:
-        lines.append(f"     📘 {_cut(course, 60)}")
+        lines.append(f"     📘 {cut(course, 60)}")
     label = status_label(item, now)
     details = [label] if label else []
     details += [f"⏰ {short_date(closes)}"] if closes and not is_done(item) else []
@@ -158,7 +158,7 @@ def agenda_view(
     kb, rows = InlineKeyboardBuilder(), []
     for number, (course, item) in enumerate(pairs[page * PAGE : (page + 1) * PAGE], start=page * PAGE + 1):
         lines.extend(_item_lines(number, item, now, course.fullname))
-        _open_button(kb, number, item, f" · {_cut(course.fullname, 18)}")
+        _open_button(kb, number, item, f" · {cut(course.fullname, 18)}")
         rows.append(1)
     lines.extend(["", "Ochish uchun topshiriqni bosing 👇"] if pairs else ["Hozircha yo'q."])
     turns = [("◀️ Oldingi", page - 1)] if page else []
@@ -174,6 +174,7 @@ def agenda_view(
 
 def board_keyboard(boards: list[CourseBoard]) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
+    kb.button(text="📅 Eng yaqin topshiriqlar", callback_data=MoodleCb(action="days"))
     for text, which in (("🟢 Hozir ochiq", "open"), ("🔜 Oldinda", "next")):
         kb.button(
             text=f"{text} · {len(agenda(boards, which))}", callback_data=MoodleCb(action="agenda", value=which)
@@ -181,11 +182,11 @@ def board_keyboard(boards: list[CourseBoard]) -> InlineKeyboardMarkup:
     for board in boards[:MAX_COURSES]:
         count = f" · {len(board.todo)}" if board.todo else ""
         kb.button(
-            text=f"📘 {_cut(board.course.fullname, 40)}{count}",
+            text=f"📘 {cut(board.course.fullname, 40)}{count}",
             callback_data=MoodleCb(action="open_course", id=board.course.moodle_course_id),
         )
     kb.button(text="⬅️ Moodle", callback_data=MoodleCb(action="menu"))
-    kb.adjust(2, 1)
+    kb.adjust(1, 2, 1)
     return kb.as_markup()
 
 

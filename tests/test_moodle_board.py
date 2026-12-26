@@ -201,8 +201,8 @@ def test_board_lists_each_subject_once_nearest_deadline_first():
     assert "🆕 1 · 📝 1 topshiriq · ⏰ 27-dek 23:59" in text and "📝 1 topshiriq · 🧪 1 test" in text
     assert "ochiq topshiriq yo'q" in text and "Yana 2 ta fan bor" in text
     labels = [row[0].text for row in board_keyboard(boards).inline_keyboard]
-    assert labels == ["🟢 Hozir ochiq · 3", "📘 Fizika · 1", "📘 Xorijiy til · 2", "📘 Bo'sh fan", "⬅️ Moodle"]
-    assert board_keyboard(boards).inline_keyboard[0][1].text == "🔜 Oldinda · 0"
+    assert labels == ["📅 Eng yaqin topshiriqlar", "🟢 Hozir ochiq · 3", "📘 Fizika · 1", "📘 Xorijiy til · 2", "📘 Bo'sh fan", "⬅️ Moodle"]
+    assert board_keyboard(boards).inline_keyboard[1][1].text == "🔜 Oldinda · 0"
 
 
 def test_long_lists_fit_telegram_limits():

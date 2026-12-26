@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import logging
 import re
@@ -27,6 +26,7 @@ from daftar.bot.moodle_board import (
     course_text,
     sort_boards,
 )
+from daftar.bot.moodle_days import day_view, days_view
 from daftar.bot.quiz import MOODLE_FAILS, QuizCb, fail_reason
 from daftar.bot.quiz import router as quiz_router
 from daftar.config import Config
@@ -42,6 +42,9 @@ from daftar.moodle import (
 from daftar.store import MoodleCourse, MoodleItem, MoodleProfile, Store
 
 log = logging.getLogger(__name__)
+
+SYNCING: set[int] = set()
+"""Hozir sinxronlanayotgan chatlar: qo'lda va avtomatik tekshiruv bir vaqtda ketmasin."""
 
 
 class MoodleSetup(StatesGroup):
@@ -131,6 +134,7 @@ def _menu_keyboard(profile: MoodleProfile | None, owner: bool = False) -> Inline
         return kb.as_markup()
     next_filter = "all" if profile.subject_filter == "matematika" else "matematika"
     filter_label = "📚 Barcha fanlar" if next_filter == "all" else "📐 Faqat Matematika"
+    kb.button(text="📅 Eng yaqin topshiriqlar", callback_data=MoodleCb(action="days"))
     kb.button(text="🔄 Hozir sinxronlash", callback_data=MoodleCb(action="sync"))
     kb.button(text="📚 Kurslar va daftarlar", callback_data=MoodleCb(action="courses"))
     kb.button(text=filter_label, callback_data=MoodleCb(action="filter", value=next_filter))
@@ -138,7 +142,7 @@ def _menu_keyboard(profile: MoodleProfile | None, owner: bool = False) -> Inline
     kb.button(text="🗑 Profilni o'chirish", callback_data=MoodleCb(action="delete"))
     if owner:
         kb.button(text="👥 Profillar", callback_data=MoodleCb(action="profiles"))
-    kb.adjust(2, 2, 1)
+    kb.adjust(1, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -392,7 +396,11 @@ async def cb_sync(query: CallbackQuery, store: Store, config: Config) -> None:
     if profile is None:
         await _edit(query.message, "Avval Moodle profilini ulang.", _menu_keyboard(None))
         return
+    if chat_id in SYNCING:
+        await _edit(query.message, "⏳ Hozir avtomatik tekshiruv ketyapti. Yarim daqiqadan keyin oching.", _menu_keyboard(profile))
+        return
     await _edit(query.message, "⏳ Moodle tekshirilmoqda...")
+    SYNCING.add(chat_id)
     try:
         result = await sync_profile(
             store,
@@ -408,6 +416,8 @@ async def cb_sync(query: CallbackQuery, store: Store, config: Config) -> None:
     except MOODLE_FAILS as exc:
         await _edit(query.message, f"❌ Sinxronlash xatosi: {fail_reason(exc)}", _menu_keyboard(profile))
         return
+    finally:
+        SYNCING.discard(chat_id)
 
     header = f"✅ Sinxronlandi: {result.courses_synced} ta fan, yangi topshiriq va testlar: {len(result.new_items)}"
     if result.errors:
@@ -415,7 +425,7 @@ async def cb_sync(query: CallbackQuery, store: Store, config: Config) -> None:
     await show_board(query.message, store, header)
 
 
-def _boards(store: Store, chat_id: int) -> tuple[list[CourseBoard], int]:
+def load_boards(store: Store, chat_id: int) -> tuple[list[CourseBoard], int]:
     """Sinxronlangan fanlar (tartiblangan) va filtr tufayli yuklanmagan fanlar soni."""
     courses = store.moodle_courses(chat_id)  # type: ignore[attr-defined]
     synced = [course for course in courses if course.notebook_id]
@@ -424,7 +434,7 @@ def _boards(store: Store, chat_id: int) -> tuple[list[CourseBoard], int]:
 
 
 async def show_board(message: Message, store: Store, header: str = "📚 Topshiriqlar — fanlar bo'yicha") -> None:
-    boards, hidden = _boards(store, message.chat.id)
+    boards, hidden = load_boards(store, message.chat.id)
     await _edit(message, board_text(boards, header, hidden), board_keyboard(boards))
 
 
@@ -443,11 +453,47 @@ async def cb_courses(query: CallbackQuery, store: Store) -> None:
     await show_board(query.message, store)
 
 
+async def cb_days(query: CallbackQuery, callback_data: MoodleCb, store: Store) -> None:
+    await query.answer()
+    if query.message is None:
+        return
+    boards, _ = load_boards(store, query.message.chat.id)
+    text, markup = day_view(boards, callback_data.id) if callback_data.action == "day" else days_view(boards)
+    await _edit(query.message, text, markup)
+
+
+async def cb_begin(query: CallbackQuery, callback_data: MoodleCb, store: Store, bot: Bot) -> None:
+    """«Hozir boshlash»: test — boshlash tugmasi bilan, topshiriq — fayllari va tanlangan fan daftari bilan."""
+    await cb_open_item(query, callback_data, store, bot)
+    if query.message is None:
+        return
+    chat_id = query.message.chat.id
+    item = store.moodle_item(chat_id, callback_data.id)  # type: ignore[attr-defined]
+    course = store.moodle_course(chat_id, item.moodle_course_id) if item else None  # type: ignore[attr-defined]
+    notebook = store.notebook(course.notebook_id) if course and course.notebook_id else None
+    if item is None or item.kind != "assign" or notebook is None or notebook.chat_id != chat_id:
+        return
+    if store.active_id(chat_id) != notebook.id:
+        store.set_active(chat_id, notebook.id)
+        store.save_state(chat_id, {})
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📓 Fan daftari", callback_data=ui.Book(action="open", id=notebook.id))
+    kb.button(text="📅 Kunlar", callback_data=MoodleCb(action="days"))
+    kb.adjust(2)
+    await bot.send_message(
+        chat_id,
+        f"▶️ Boshladik: {item.title}\n\n"
+        f"📓 «{notebook.title}» daftari tanlandi. Yechimingizni yozib yuboring, shu daftarga tushiraman.\n"
+        "📤 Tayyor ishni Moodle saytiga o'zingiz yuklaysiz (havolasi yuqorida).",
+        reply_markup=kb.as_markup(),
+    )
+
+
 async def cb_agenda(query: CallbackQuery, callback_data: MoodleCb, store: Store) -> None:
     await query.answer()
     if query.message is None:
         return
-    boards, _ = _boards(store, query.message.chat.id)
+    boards, _ = load_boards(store, query.message.chat.id)
     text, markup = agenda_view(boards, callback_data.value, callback_data.id)
     await _edit(query.message, text, markup)
 
@@ -520,6 +566,8 @@ def router() -> Router:
     r.callback_query.register(cb_filter, MoodleCb.filter(F.action == "filter"))
     r.callback_query.register(cb_sync, MoodleCb.filter(F.action == "sync"))
     r.callback_query.register(cb_courses, MoodleCb.filter(F.action == "courses"))
+    r.callback_query.register(cb_days, MoodleCb.filter(F.action.in_({"days", "day"})))
+    r.callback_query.register(cb_begin, MoodleCb.filter(F.action == "begin"))
     r.callback_query.register(cb_agenda, MoodleCb.filter(F.action == "agenda"))
     r.callback_query.register(cb_open_course, MoodleCb.filter(F.action == "open_course"))
     r.callback_query.register(cb_open_item, MoodleCb.filter(F.action == "open_item"))
@@ -527,29 +575,3 @@ def router() -> Router:
     r.callback_query.register(cb_delete_yes, MoodleCb.filter(F.action == "delete_yes"))
     r.include_router(quiz_router())
     return r
-
-
-async def auto_sync_loop(bot: Bot, store: Store, config: Config) -> None:
-    """`MOODLE_SYNC_MINUTES > 0` bo'lsa, yangi topshiriqlarni fonda tekshirib boradi."""
-    interval = max(1, config.moodle_sync_minutes) * 60
-    while True:
-        await asyncio.sleep(interval)
-        for profile in store.moodle_profiles_enabled():  # type: ignore[attr-defined]
-            try:
-                result = await sync_profile(
-                    store,
-                    profile,
-                    files_dir=config.moodle_files_dir,
-                    secret_key=config.moodle_secret_key,
-                    gemini_api_key=config.gemini_api_key,
-                    gemini_model=config.gemini_model,
-                )
-                if result.new_items:
-                    fresh = {course.moodle_course_id for course, _ in result.new_items}
-                    boards = [b for b in _boards(store, profile.chat_id)[0] if b.course.moodle_course_id in fresh]
-                    header = f"🔔 Yangi topshiriq va testlar: {len(result.new_items)}"
-                    await bot.send_message(
-                        profile.chat_id, board_text(boards, header), reply_markup=board_keyboard(boards)
-                    )
-            except Exception as exc:
-                log.warning("Moodle avto-sinx xatosi (%s): %s", profile.chat_id, exc)

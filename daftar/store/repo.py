@@ -312,6 +312,28 @@ class Store:
             (site_status, grade, chat_id, moodle_item_id),
         )
 
+    def was_reminded(self, chat_id: int, moodle_item_id: int, closes: str, hours: int) -> bool:
+        """Shu muddat uchun `hours` soatlik (yoki undan ham yaqinroq) eslatma yuborilganmi?"""
+        row = self.conn.execute(
+            "SELECT hours FROM moodle_reminders WHERE chat_id = ? AND moodle_item_id = ? AND closes = ?",
+            (chat_id, moodle_item_id, closes),
+        ).fetchone()
+        return row is not None and row["hours"] <= hours
+
+    def mark_reminded(self, chat_id: int, moodle_item_id: int, closes: str, hours: int) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO moodle_reminders (chat_id, moodle_item_id, closes, hours) VALUES (?, ?, ?, ?)",
+            (chat_id, moodle_item_id, closes, hours),
+        )
+
+    def mark_synced(self, chat_id: int, username: str, at: float | None, error: str | None) -> None:
+        """Faqat sinxronlash natijasini yozadi: shu orada o'zgargan filtr yoki o'chirilgan profil tiklanib qolmaydi."""
+        self.conn.execute(
+            """UPDATE moodle_profiles SET last_sync_at = COALESCE(?, last_sync_at), last_error = ?
+               WHERE chat_id = ? AND username = ?""",
+            (at, error, chat_id, username),
+        )
+
     def is_course_notebook(self, notebook_id: str) -> bool:
         """Daftar Moodle faniga biriktirilganmi?"""
         query = "SELECT 1 FROM moodle_courses WHERE notebook_id = ?"
