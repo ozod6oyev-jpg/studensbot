@@ -28,6 +28,7 @@ _SOLVE = re.compile(
 _NEXT = re.compile(
     r"^\s*(?:#\s|\d+\s*[-–.]?\s*(?:masala|misol|savol|mashq)\b|(?:masala|misol)\b)", re.IGNORECASE
 )
+_ANSWER = re.compile(r"^\s*(?:Javob(?:i|lar|lari)?|Жавоб|Ответ)\s*[:.–-]", re.IGNORECASE)
 _LETTER = r"[a-zA-Zа-яА-Я°%Ωμ]"
 _CONVERTED = re.compile(
     rf"^(?P<given>[^=]+=\s*[-−]?\d[^=]*{_LETTER}[^=]*?)\s*=\s*(?P<si>[-−]?\d[^=]*{_LETTER}[^=]*)$"
@@ -93,6 +94,17 @@ def read_problem(lines: list[str]) -> Problem | None:
 def ends_solution(line: str) -> bool:
     """Shu qatordan boshlab yechim ustuni tugaydi: bo'sh qator, sarlavha yoki keyingi masala."""
     return not line.strip() or _NEXT.match(line) is not None or _GIVEN.match(line) is not None
+
+
+def solution_length(lines: list[str]) -> int:
+    """Yechimning uzunligi: «Javob: …» qatori bilan tugaydi (undan oldin bo'sh qator qoldirilgan bo'lsa ham)."""
+    for i, line in enumerate(lines):
+        if _ANSWER.match(line):
+            return i + 1
+        if ends_solution(line):
+            rest = next((k for k, text in enumerate(lines[i:], i) if text.strip()), i)
+            return rest + 1 if rest > i and _ANSWER.match(lines[rest]) else i
+    return len(lines)
 
 
 def _listed(text: str) -> list[str]:

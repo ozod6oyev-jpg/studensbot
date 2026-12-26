@@ -16,11 +16,13 @@ from typing import Any
 import skia
 
 from daftar.engine import NotebookStyle, Page, RenderResult, Side, render_notebook
+from daftar.engine.hand import hand_for
 from daftar.engine.paper import Ruling, geometry, ruling
 from daftar.engine.render import images_pdf, render_pdf_parts, render_side_image
 from daftar.engine.style import PAGE_SIZES, Paper, PaperTones, format_for_paper
 from daftar.notebook.subjects import is_english, writes_math
 from daftar.photo import BookLook, Shot, Spread, book_look, photograph, sheet_look, shot_for
+from daftar.photo.look import seed_of
 from daftar.store import Notebook, Prefs, side_style
 
 SCALE = 1.5
@@ -52,8 +54,10 @@ def style_for(notebook: Notebook, idx: int, snapshot: dict[str, Any] | None, pre
         drawing=base.drawing,
         natural=writes_math(notebook.title),
         lone_names=not is_english(notebook.title),
+        # Kishi va daftarning o'z qo'li; «qo'l harakati» tugmasi (seed) qo'lni ham yangilaydi.
+        personal=hand_for((notebook.chat_id, base.seed), notebook.id),
         # Har betning tebranishi o'zgacha bo'lsin (bir xil urug' — bir xil "qo'l harakati").
-        seed=(base.seed * 31 + idx) & 0x7FFFFFFF,
+        seed=(seed_of(notebook.chat_id, notebook.id, base.seed) * 31 + idx) & 0x7FFFFFFF,
     )
 
 

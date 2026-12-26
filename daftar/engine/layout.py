@@ -8,18 +8,18 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from functools import cache
+from functools import lru_cache
 
 from daftar.engine.fonts import (
     PRINT_FONT_ID,
     Font,
     greek_font,
+    hand_font,
     is_greek,
     is_print_form,
-    load_font,
     print_form,
 )
 from daftar.engine.ink import CONNECTED_CATEGORIES, Pen, WordFrame
@@ -39,7 +39,7 @@ from daftar.engine.math.typeset import DIGIT_PITCH, MARK_PITCH, number_span
 from daftar.engine.math.units import CAPITALS, HEADING, is_compound, unit_node
 from daftar.engine.math.units import SYMBOLS as UNIT_SYMBOLS
 from daftar.engine.paper import Geometry, geometry
-from daftar.engine.problem import Problem, ends_solution, read_problem
+from daftar.engine.problem import Problem, read_problem, solution_length
 from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.style import NotebookStyle, Paper
 from daftar.engine.symbols import SYMBOLS, Symbol, fitted
@@ -82,7 +82,7 @@ ALIASES = {
 """Shriftda bo'lmasa, ma'nosi bir xil belgi bilan almashtiriladi."""
 
 
-@cache
+@lru_cache(64)
 def _matching_symbols(font: Font) -> dict[str, Symbol]:
     """Qalam belgilari shu shrift harflarining yirikligi va qalinligida."""
     if not all(font.has(ch) for ch in "xH+-"):
@@ -178,7 +178,7 @@ class Builder:
         self.cell = style.grid_cell if style.paper == Paper.GRID else 0.0
         self.connected = bool(primary.entry and primary.entry.category in CONNECTED_CATEGORIES)
         # Ulangan yozuvda ham AB, ABC kabi nomlar bosma harfda yoziladi (boshqa shriftlar o'zi shunday).
-        self.print_font = load_font(PRINT_FONT_ID) if self.connected else None
+        self.print_font = hand_font(PRINT_FONT_ID, personal) if self.connected else None
         self.symbols = _matching_symbols(primary)
         self.indexed: frozenset[str] = frozenset()
         """Matnda x1, A1 ko'rinishida raqamlangan harflar — indeks bilan yoziladi."""
@@ -187,10 +187,38 @@ class Builder:
         self.warnings: dict[str, None] = {}
         self.width = geometry(style).text_width
         """Hozir to'ldirilayotgan ustun kengligi (odatda butun bet)."""
+        self.row = self.step = style.row_gap
+        """Yozuv qatorlari orasi va qatorlar siljiydigan eng kichik qadam (zich yozuvda — yarim qator)."""
+        self.digit = self.cell
+        """Son ichidagi raqamlar shu kenglikka nisbatan yonma-yon turadi."""
+        self.unit = self.cell or self.row / 2
+        """Chizmalardagi bitta katak."""
         self.squeezed = False
         """Oxirgi formula yoki chizma shu kenglikka sig'may, kichraytirildi yoki bo'lindi."""
         self._measured: dict[str, tuple[float, float, float] | None] = {}
         self._typesetter: Typesetter | None = None
+
+    def smaller(self) -> Iterator[Builder]:
+        """Shu qo'lning tobora maydaroq yozuvi — bet oxirida joy yetmaganda.
+
+        Qatorlar qog'ozdagi chiziqda qoladi: katakda avval kasrlar orasidagi bo'sh joy qisqaradi, keyin
+        har katakka bir qator yoziladi; yo'l-yo'lda eng oxirida chiziq orasiga ham yoziladi.
+        """
+        if self.style.paper == Paper.PLAIN:
+            for k in (0.9, 0.8, 0.7, 0.6):
+                yield self._resized(k, k * self.row, k * self.row, 0.0)
+            return
+        half = self.row / 2
+        for k in (0.88, 0.76):
+            yield self._resized(k, self.row, half if self.cell else self.row, self.cell)
+        yield self._resized(min(0.7, 0.88 * half / self.size), half, half, self.cell / 2)
+
+    def _resized(self, k: float, row: float, step: float, cell: float) -> Builder:
+        other = Builder(self.style.with_(font_size=self.style.font_size * k), self.primary, self.secondary)
+        other.row, other.step, other.cell, other.unit = row, step, cell, self.unit * k
+        other.digit = min(cell, self.cell * k)
+        other.indexed, other.warnings = self.indexed, self.warnings
+        return other
 
     # -- belgi qaysi shriftdan
 
@@ -318,12 +346,13 @@ class Builder:
             lined = self.style.paper == Paper.LINED
             geo = geometry(self.style)
             # Qog'oz chizig'i asosiy chiziqdan biroz pastda (yozuv chiziq ustida turadi).
-            offset = (geo.rule_top - geo.first_baseline) % geo.line_gap
+            offset = (geo.rule_top - geo.first_baseline) % self.row
             self._typesetter = Typesetter(
                 self,
                 self.size,
                 cell=self.cell,
-                ruled_pitch=self.style.row_gap if lined else 0.0,
+                digit=self.digit,
+                ruled_pitch=self.row if lined else 0.0,
                 ruled_offset=offset if lined else 0.0,
                 warnings=self.warnings,
                 nib=self.primary.nib,
@@ -439,11 +468,10 @@ class Builder:
     def block(self, box: Box) -> Atom:
         """Jadval yoki shakl: pastga emas, yuqoriga o'sadi — bet pastidan chiqib ketmaydi."""
         box = self.fitted(box)
-        gap = self.style.row_gap
-        drop = max(0, math.ceil((box.depth - 0.35 * gap) / gap)) * gap
+        drop = max(0, math.ceil((box.depth - 0.35 * self.row) / self.step)) * self.step
         if drop:
             box.shift(-drop)
-        room = (geometry(self.style).lines_per_page - 1) * gap
+        room = (geometry(self.style).lines_per_page - 1) * self.style.row_gap
         if box.height > room:
             box = box.scaled(room / box.height)
         return self.box_atom(box)
@@ -521,8 +549,7 @@ class Builder:
         if spec is None:
             return None
         try:
-            unit = self.cell or self.style.row_gap / 2
-            box = draw_shape(spec, self, self.size, unit, self.typesetter.ruled_pitch)
+            box = draw_shape(spec, self, self.size, self.unit, self.typesetter.ruled_pitch)
             box.shift(self.typesetter.ruled_offset)
         except (ValueError, SyntaxError, ArithmeticError, RecursionError):
             self.warnings[f'Shakl tushunarsiz: "{line.strip()}"'] = None
@@ -651,7 +678,7 @@ class Builder:
         x = 0.0
         for ch in number:
             advance = self.char_advance(ch)
-            pitch = max(DIGIT_PITCH * cell, advance) if ch.isdigit() else MARK_PITCH * cell
+            pitch = max(DIGIT_PITCH * self.digit, advance) if ch.isdigit() else MARK_PITCH * self.digit
             slots.append((ch, x + (pitch - advance) / 2, pitch))
             x += pitch
         cells = number_span(x, cell)
@@ -894,14 +921,16 @@ class Spacer:
     TEXT_ASCENT, TEXT_DESCENT = 0.66, 0.26
     """Oddiy so'z qatordan (qator oralig'iga nisbatan) shundan ko'p joy so'ramaydi."""
 
-    def __init__(self, line_gap: float) -> None:
+    def __init__(self, line_gap: float, row: float = 0.0) -> None:
         self.gap = line_gap
+        self.row = row or line_gap
+        """Oddiy yozuv qatorining balandligi — qadam (`gap`) undan mayda bo'lishi mumkin."""
         self.lines: list[Line] = []
         self._last: int | None = None
         self._last_descent = 0.0
 
     def copy(self) -> Spacer:
-        other = Spacer(self.gap)
+        other = Spacer(self.gap, self.row)
         other.lines, other._last, other._last_descent = list(self.lines), self._last, self._last_descent
         return other
 
@@ -921,7 +950,7 @@ class Spacer:
         self._last_descent = hanging
 
     def _claim(self, atom: Atom, extent: float, share: float) -> float:
-        return min(extent, share * self.gap) if atom.kind in (Kind.WORD, Kind.CELL) else extent
+        return min(extent, share * self.row) if atom.kind in (Kind.WORD, Kind.CELL) else extent
 
     def add(self, line: Line) -> None:
         if line.empty:
@@ -932,7 +961,7 @@ class Spacer:
         if self._last is None:
             blanks = max(0, math.ceil((ascent - self.gap * 0.98) / self.gap))
         else:
-            need = self._last_descent + ascent + 0.08 * self.gap
+            need = max(self.row, self._last_descent + ascent + 0.08 * self.row)
             room = (len(self.lines) - self._last) * self.gap
             blanks = max(0, math.ceil((need - room) / self.gap - 1e-9))
         self.lines.extend(Line([]) for _ in range(blanks))
@@ -1027,6 +1056,18 @@ def _pencil_atom(atom: Atom) -> Atom:
     return replace(atom, draw=with_pencil)
 
 
+def _lowered(atom: Atom, dy: float) -> Atom:
+    """Shu atom qator chizig'idan `dy` pastroqda (zich yozuvda ikki chiziq orasidagi qator)."""
+    if dy < 0.01:
+        return atom
+    draw = atom.draw
+
+    def lower(pen: Pen, x: float, baseline: float) -> None:
+        draw(pen, x, baseline + dy)
+
+    return replace(atom, draw=lower, ascent=atom.ascent - dy, descent=atom.descent + dy)
+
+
 def paragraph_atoms(paragraph: str, builder: Builder, start: int) -> list[Atom]:
     r"""Paragraf atomlari; `\qalam{...}` ichidagisi qalamda yoziladi."""
     atoms: list[Atom] = []
@@ -1058,7 +1099,7 @@ class Flow:
         self.per_page = per_page
         self.columns = columns
         """«Berilgan | Yechish» ustunlari chiziladimi (ustunning ichida — yo'q)."""
-        self.spacer = Spacer(builder.style.row_gap)
+        self.spacer = Spacer(builder.step, builder.row)
 
     def step(self, lines: list[tuple[int, str]], n: int) -> int:
         """`lines[n]` dan boshlangan paragraf yoki blokni joylaydi; nechta qator olganini qaytaradi."""
@@ -1167,31 +1208,105 @@ class Flow:
         return count
 
     def _problem(self, lines: list[tuple[int, str]], n: int) -> int:
-        """«Berilgan | XBS | Yechish» ustunlari. Yechim chap ustun tugaguncha o'ngda, davomi — butun enida.
+        """Masala: «Berilgan | XBS | Yechish» ustunlari, yechimning davomi — ular ostida, butun enida.
 
-        Ustunlar bitta blok: hammasining matndagi o'rni bir xil, shuning uchun bet chegarasi ularni bo'lmaydi.
+        Bet oxirida joy yetmasa, masala boshidan javobigacha maydaroq yoziladi; eng mayda yozuvda ham
+        sig'masagina keyingi betdan boshlanadi.
         """
-        problem = read_problem([text for _, text in lines[n : n + 24]])
+        texts = [text for _, text in lines[n:]]
+        problem = read_problem(texts[:24])
         if problem is None:
             return 0
+        end = n + problem.count + solution_length(texts[problem.count :])
+        usual = self._columns(problem, lines, n)
+        if usual is None:
+            return 0
+        rows, hanging, used = usual
+        starts = [self.spacer]
+        if at := len(self.spacer.lines) % self.per_page:
+            starts.append(self.spacer.copy())
+            starts[-1].new_page(self.per_page - at)
+        small: list[tuple[list[Line], float]] | None = None
+        for start in starts:
+            room = (len(start.lines) // self.per_page + 1) * self.per_page
+            flow = Flow(self.builder, self.width, self.per_page)
+            flow.spacer = start.copy()
+            flow.spacer.add_block(rows, hanging)
+            placed, k = flow.spacer.copy(), n + used
+            while k < end and len(flow.spacer.lines) <= room:
+                k += flow.step(lines, k)
+            if len(flow.spacer.lines) <= room:
+                self.spacer = placed
+                return used
+            if small is None:
+                small = [
+                    block for b in self.builder.smaller() if (block := self._dense(b, problem, lines, n, end))
+                ]
+            for block in small:
+                trial = start.copy()
+                trial.add_block(*block)
+                if len(trial.lines) <= room:
+                    self.spacer = trial
+                    return end - n
+        if len(rows) > self.per_page:
+            return 0
+        # Butun betga ham sig'maydigan uzun masala: ustunlari bo'linmaydi, davomi keyingi betga o'tadi.
+        for start in starts:
+            room = (len(start.lines) // self.per_page + 1) * self.per_page
+            self.spacer = start.copy()
+            self.spacer.add_block(rows, hanging)
+            if len(self.spacer.lines) <= room:
+                break
+        return used
+
+    def _dense(
+        self, builder: Builder, problem: Problem, lines: list[tuple[int, str]], n: int, end: int
+    ) -> tuple[list[Line], float] | None:
+        """Butun masala maydaroq yozuvda: oraliq qatorlari betning oddiy qatorlariga bog'langan bitta blok."""
+        flow = Flow(builder, self.width, round(self.per_page * self.builder.row / builder.step))
+        block = flow._columns(problem, lines, n)
+        if block is None:
+            return None
+        flow.spacer.add_block(block[0], block[1])
+        k = n + block[2]
+        while k < end:
+            k += flow.step(lines, k)
+        step, gap = builder.step, self.builder.row
+        written = flow.spacer.lines
+        total = math.floor((len(written) - 1) * step / gap + 1e-6) + 1
+        rows = [Line([]) for _ in range(total)]
+        for i, line in enumerate(written):
+            row = math.floor(i * step / gap + 1e-6)
+            rows[row].atoms += [(x, _lowered(atom, i * step - row * gap)) for x, atom in line.atoms]
+        for row in rows:
+            for _, atom in row.atoms:
+                atom.start = lines[n][0]
+        return rows, flow.spacer.hanging(len(written)) + (len(written) - 1) * step - (total - 1) * gap
+
+    def _columns(
+        self, problem: Problem, lines: list[tuple[int, str]], n: int
+    ) -> tuple[list[Line], float, int] | None:
+        """Ustunlar bloki: qatorlari, oxirgisidan qancha pastga chiqishi va matnning nechta qatorini olgani.
+
+        Hammasining matndagi o'rni bir xil, shuning uchun bet chegarasi ularni bo'lmaydi.
+        """
         builder, start = self.builder, lines[n][0]
         left, edges, rule = self._given(problem, start)
         pad = builder.cell or 0.35 * builder.size
         x = edges[-1] + pad
         right = Flow(builder, self.width - x, self.per_page)
         if right.width < 0.36 * self.width:
-            return 0
+            return None
         for text in problem.solve:
             right.step([(start, text)], 0)
         used = problem.count
-        while n + used < len(lines) and not ends_solution(lines[n + used][1]):
+        end = n + used + solution_length([text for _, text in lines[n + used :]])
+        while n + used < end and lines[n + used][1].strip():
             taken = self._beside(left, right, lines, n + used)
             if not taken:
                 break
             used += taken
         total = max(len(left.lines), len(right.spacer.lines))
-        if total > self.per_page:
-            return 0
         rows = [Line([]) for _ in range(total)]
         for shift, column in ((0.0, left.lines), (x, right.spacer.lines)):
             for row, line in zip(rows, column, strict=False):
@@ -1200,11 +1315,7 @@ class Flow:
         for row in rows:
             for _, atom in row.atoms:
                 atom.start = start
-        at = len(self.spacer.lines) % self.per_page
-        if at and at + 1 + total > self.per_page:
-            self.spacer.new_page(self.per_page - at)  # masala ikki betga bo'linmaydi
-        self.spacer.add_block(rows, max(left.hanging(total), right.spacer.hanging(total)))
-        return used
+        return rows, max(left.hanging(total), right.spacer.hanging(total)), used
 
     def _given(self, problem: Problem, start: int) -> tuple[Spacer, list[float], int]:
         """Chap ustun qatorlari, tik chiziqlar o'rni va «topish kerak» dan oldingi qator raqami."""
@@ -1224,7 +1335,7 @@ class Flow:
         shift = edges[0] + (cell or 0.35 * size)
         if problem.converted:
             edges.append(edge(shift + max(_extent(line) for _, rows in given for line in rows)))
-        spacer, rule = Spacer(self.builder.style.row_gap), 0
+        spacer, rule = Spacer(self.builder.step, self.builder.row), 0
         for number, (first, second) in enumerate(given + find):
             for i in range(max(len(first), len(second))):
                 atoms = list(first[i].atoms) if i < len(first) else []
@@ -1254,13 +1365,13 @@ class Flow:
 
     def _rules(self, edges: list[float], rule: int, height: int) -> Atom:
         """Ustunlar orasidagi tik chiziqlar va «topish kerak» ustidagi yotiq chiziq."""
-        builder, gap = self.builder, self.builder.style.row_gap
+        builder, gap = self.builder, self.builder.step
         drop = builder.cell or builder.typesetter.ruled_offset or 0.36 * gap
         pen = builder.typesetter.rule * 0.9
         ends = [rule or height] * (len(edges) - 1) + [height]
         box = Box()
         for x, end in zip(edges, ends, strict=True):
-            box.prims.append(Rule(x, drop - gap, x, (end - 1) * gap + drop, pen, drawing=True))
+            box.prims.append(Rule(x, drop - builder.row, x, (end - 1) * gap + drop, pen, drawing=True))
         if rule:
             y = (rule - 1) * gap + drop
             box.prims.append(Rule(0.0, y, edges[-1], y, pen, drawing=True))

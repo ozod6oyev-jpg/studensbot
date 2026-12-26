@@ -67,7 +67,7 @@ def draw_page(
 
 
 def layout_for(text: str, style: NotebookStyle) -> tuple[Layout, list[str]]:
-    primary, secondary, warnings = resolve_font(style.font)
+    primary, secondary, warnings = resolve_font(style.font, style.personal)
     layout = layout_text(text, style, primary, secondary)
     return layout, warnings + layout.warnings
 

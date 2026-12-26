@@ -392,7 +392,7 @@ async def cb_settings_value(query: CallbackQuery, callback_data: ui.Set, store: 
         note = f"💡 Yorug'lik: {LIGHTS[value]}"
     elif key == "shuffle":
         prefs.seed = random.randint(1, 2**31 - 1)
-        note = "🎲 Yangi yozuvlar boshqacha «qo'l harakati» bilan yoziladi"
+        note = "🎲 Yangi yozuvlar boshqacha qo'lda yoziladi: shrift o'sha, harflari sal o'zgacha"
     elif key == "font" and value in LIBRARY:
         prefs.font = value
         note = f"✍️ Shrift: {LIBRARY[value].family}"

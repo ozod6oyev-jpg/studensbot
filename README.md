@@ -34,6 +34,7 @@ studensbot/
 │   │   └── texture.py     qog'oz sirti va stol
 │   └── engine/            qo'lyozma dvigateli
 │       ├── style.py       qog'oz, siyoh, format, uslub
+│       ├── hand.py        yozuvchining qo'li: harflar shakli, qiyaligi, qalinligi
 │       ├── fonts.py       shriftlar: HarfBuzz shakllantirish, Skia konturlar
 │       ├── paper.py       varaq geometriyasi va qog'ozni chizish
 │       ├── layout.py      matn → atomlar → qatorlar → betlar
@@ -84,6 +85,11 @@ uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 - Koordinata chizmalari: `[vektor a=(3;1)]`, `[koordinata A(1;1) B(5;1)]`, `[fazo A(2;3;4)]`, `[o'q (-2;5]]`.
 - Fizika masalasi `Berilgan: … Topish kerak: … Yechish: …` qatorlaridan ustunlarga o'zi joylashadi
   (Berilgan | XBS | Yechish; `r = 10 sm = 0,1 m` dagi ikkinchi qiymat XBS ustuniga tushadi).
+  Bet oxirida joy yetmasa, masala javobigacha maydaroq yoziladi (katakda har katakka bir qator); eng maydasida
+  ham sig'masagina keyingi betga o'tadi.
+- Har foydalanuvchining o'z qo'li bor: shrift o'sha, lekin harflar shakli, bo'yi, qiyaligi, qalinligi va siyohi
+  ozgina o'zgacha; bir kishining daftarlari ham bir-biridan (kamroq) farq qiladi. Hammasi `chat_id` va daftar
+  ID'sidan hisoblanadi (`engine/hand.py`), «🎲 Boshqacha yozsin» qo'lni almashtiradi.
 - Birliklar oddiy yoziladi: `9,8 m/s2`, `8,8*10^3 kg/m3`, `4200 J/(kg*K)`. Indekslar: `F_ishq`, `t_o'rt`, `ε0`.
 - Jadval kataklarini birlashtirish: `<<` — chapdagisi bilan, `^^` — tepadagisi bilan. Test variantlari
   `A) … B) … C) …` teng ustunlarda turadi.

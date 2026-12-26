@@ -142,6 +142,7 @@ def help_text() -> str:
             "Topish kerak: F = ?",
             "Yechish:",
             "F = mg = 2*9,8 = 19,6 N",
+            "Bet oxirida joy yetmasa, masala maydaroq yozilib, shu betga sig'diriladi.",
             "Birliklar oddiy yoziladi: 9,8 m/s2, 10^3 kg/m3, N*m, J/(kg*K), 20 mkF.",
             "",
             "Jadval — har qatori alohida qatorda:",

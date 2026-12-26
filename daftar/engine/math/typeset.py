@@ -272,6 +272,7 @@ class Typesetter:
         size: float,
         *,
         cell: float = 0.0,
+        digit: float = 0.0,
         ruled_pitch: float = 0.0,
         ruled_offset: float = 0.0,
         warnings: dict[str, None] | None = None,
@@ -280,6 +281,8 @@ class Typesetter:
         self.glyphs = glyphs
         self.S = size
         self.cell = cell
+        self.digit = digit or cell
+        """Son ichidagi raqamlar oralig'i shundan olinadi (maydaroq yozuvda katakdan kichik)."""
         self.ruled_pitch = ruled_pitch
         """Jadval qatorlari oralig'i: yo'l-yo'l daftarda chiziqlar oralig'i (0 — qog'oz chiziqsiz)."""
         self.ruled_offset = ruled_offset
@@ -514,9 +517,9 @@ class Typesetter:
             base = self.node(node.base, Context(self.S)).width if isinstance(node, Scripts) else box.width
             core = node.base if isinstance(node, Scripts) else node
             if is_digit(core):
-                pitch = max(DIGIT_PITCH * cell, base)
+                pitch = max(DIGIT_PITCH * self.digit, base)
             elif isinstance(core, Sym) and core.ch in ".,":
-                pitch = MARK_PITCH * cell
+                pitch = MARK_PITCH * self.digit
             else:
                 pitch = base
                 digits = False

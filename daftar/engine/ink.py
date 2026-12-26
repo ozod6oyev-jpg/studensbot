@@ -262,9 +262,8 @@ class Pen:
         return paint
 
     def _thicken(self, font: Font | None) -> float:
-        """Qo'shimcha qalinlik (px): juda ingichka shriftlar va qalin shaxsiy uslub uchun."""
-        base = 0.45 if font is not None and font.thin else 0.0
-        return max(base, (self.weight - 1) * 2.2)
+        """Qo'shimcha qalinlik (px) — juda ingichka shriftlar uchun; qo'lning bosimi shriftning o'zida."""
+        return 0.45 if font is not None and font.thin else 0.0
 
     def _frame_matrix(self, baseline: float, frame: WordFrame | None) -> skia.Matrix:
         m = skia.Matrix()
@@ -298,7 +297,7 @@ class Pen:
         angle = rng.signed() * self.wobble * 0.05 * (0.2 if connected else 1.0)
         scale = 1 + rng.signed() * self.wobble * 0.025 * amount
         pressure = 1 - rng.next() * self.wobble * 0.18
-        strength = pressure * (frame.strength if frame else 1.0) * min(1.0, max(0.55, self.weight))
+        strength = pressure * (frame.strength if frame else 1.0) * min(1.0, max(0.9, self.weight))
         if frame is None:
             dy += self.line_dy(x)
 

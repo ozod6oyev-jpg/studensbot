@@ -13,7 +13,7 @@ from daftar.engine.layout import Kind, Layout, layout_text
 from daftar.engine.math import Glyph, Rule
 from daftar.engine.math.units import pretty
 from daftar.engine.physics import PHYSICS
-from daftar.engine.problem import read_problem
+from daftar.engine.problem import read_problem, solution_length
 from daftar.engine.render import layout_for
 from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.sketch import Sketch
@@ -165,6 +165,51 @@ def test_problem_moves_to_the_next_page_as_a_whole(tmp_path):
     sides = [side.text for side in store.notebook(notebook.id).sides]  # type: ignore[union-attr]
     assert len(sides) == 2 and sides[1].startswith("Berilgan:") and "Berilgan" not in sides[0]
     assert "\n".join(sides) == f"{filler}\n{PROBLEM}"
+
+
+SOLVED = PROBLEM.rsplit("\n", 1)[0]
+
+
+@pytest.mark.parametrize("paper", list(Paper))
+def test_problem_is_written_smaller_to_stay_on_the_page(paper: Paper):
+    """Joy kamaygan sari masala maydalashadi, lekin butunligicha shu betda qoladi."""
+    style = GRID.with_(paper=paper)
+    per_page = lay("x", style).geometry.lines_per_page
+    usual = len(lay(SOLVED, style).lines)
+    small = 0
+    for before in range(per_page):
+        text = "qator\n" * before + SOLVED
+        layout = lay(text, style)
+        pages = {i for i, page in enumerate(layout.pages) for line in page for _, a in line.atoms
+                 if a.start >= text.index("Berilgan")}  # fmt: skip
+        if pages == {0} and before + usual > per_page:
+            small += 1
+        assert len(pages) == 1, before
+        if before + usual / 2 + 1 < per_page:
+            assert pages == {0}, f"{before} qatordan keyin sig'ishi kerak edi"
+        for line in layout.lines:
+            for x, atom in line.atoms:
+                assert x + atom.width <= layout.geometry.text_width + 1
+    assert small >= 2
+
+
+def test_small_writing_stays_inside_the_paper():
+    style = GRID
+    geometry = lay("x", style).geometry
+    for before in range(geometry.lines_per_page):
+        layout = lay("qator\n" * before + SOLVED, style)
+        for i, line in enumerate(layout.pages[0]):
+            for _, atom in line.atoms:
+                assert geometry.baseline(i) + atom.descent < geometry.height - 10
+
+
+def test_text_after_the_answer_does_not_shrink_the_problem():
+    alone = lay(SOLVED)
+    longer = lay(SOLVED + "\n" + "\n".join(f"{i}-savol javobi" for i in range(16)))
+    size = len(alone.lines)
+    assert [len(line.atoms) for line in longer.lines[:size]] == [len(line.atoms) for line in alone.lines]
+    assert solution_length(["a = 1", "", "Javob: 1", "keyingi matn"]) == 3
+    assert solution_length(["a = 1", "", "boshqa matn"]) == 1
 
 
 def test_columns_never_cross_the_page_edge_in_one_document():

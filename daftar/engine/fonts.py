@@ -10,13 +10,15 @@ from __future__ import annotations
 import json
 import struct
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 
 import skia
 import uharfbuzz as hb
 
 from daftar import FONT_DIR
+from daftar.engine.hand import Outlines, read_outlines, reshaped
+from daftar.engine.style import PersonalStyle
 
 _DATA = Path(__file__).with_name("data") / "fonts.json"
 
@@ -115,6 +117,7 @@ class Font:
 
     def __init__(self, font_id: str, data: bytes, erode: float = 0.0) -> None:
         self.id = font_id
+        self.data = data
         self.erode = erode
         """Shtrixni har tomondan shuncha (em) ingichkalashtirish — qalin shriftni boshqalarga moslash."""
         self.entry = LIBRARY.get(font_id)
@@ -149,6 +152,15 @@ class Font:
     def thin(self) -> bool:
         """Juda ingichka shtrixli shrift — chizishda biroz qalinlashtiriladi."""
         return (self.entry.ink_density if self.entry else 0.1) < 0.028
+
+    @cached_property
+    def letters(self) -> frozenset[int]:
+        """Harf va raqam belgilari (ligatura va kontekstli muqobillari bilan) — tinish belgilari va amallarsiz."""
+        nominal = {code: self._hb_font.get_nominal_glyph(code) for code in self._codepoints}
+        signs = {
+            gid for code, gid in nominal.items() if not (chr(code).isalnum() or is_print_form(chr(code)))
+        }
+        return frozenset(set(range(self._hb_face.glyph_count)) - signs)
 
     def has(self, ch: str) -> bool:
         return ord(ch) in self._codepoints
@@ -254,13 +266,29 @@ def load_font(font_id: str) -> Font:
 
 
 @cache
+def _outlines(font_id: str) -> Outlines | None:
+    return read_outlines(load_font(font_id).data)
+
+
+@lru_cache(64)
+def hand_font(font_id: str, hand: PersonalStyle | None) -> Font:
+    """Shu qo'lda yozilgan shrift: harflar o'sha, shakli va qalinligi ozgina o'zgacha."""
+    font = load_font(font_id)
+    outlines = _outlines(font_id) if hand is not None and hand.forms else None
+    if hand is None or outlines is None:
+        return font
+    x_height = -font.path(font.shape("x")[0].gid).computeTightBounds().top() if font.has("x") else 0.45
+    return Font(font_id, reshaped(outlines, hand, font.letters, x_height, font.nib or 0.05))
+
+
+@cache
 def greek_font() -> Font:
     """Formulalardagi yunon harflari uchun zaxira shrift (qalin shtrixi boshqalarga moslab ingichkalashtirilgan)."""
     entry = LIBRARY[GREEK_FONT_ID]
     return Font(GREEK_FONT_ID, font_path(entry).read_bytes(), erode=0.022)
 
 
-def resolve_font(font_id: str) -> tuple[Font, Font | None, list[str]]:
+def resolve_font(font_id: str, hand: PersonalStyle | None = None) -> tuple[Font, Font | None, list[str]]:
     """Asosiy shrift va zaxira shrift (yetishmagan belgilar uchun) + ogohlantirishlar."""
     warnings: list[str] = []
     try:
@@ -269,4 +297,7 @@ def resolve_font(font_id: str) -> tuple[Font, Font | None, list[str]]:
         primary = load_font(FALLBACK_FONT_ID)
         warnings.append(f'"{font_id}" shrifti topilmadi — {FALLBACK_FONT_ID} ishlatildi.')
     secondary = None if primary.id == FALLBACK_FONT_ID else load_font(FALLBACK_FONT_ID)
+    if hand is not None:
+        primary = hand_font(primary.id, hand)
+        secondary = secondary and hand_font(secondary.id, hand)
     return primary, secondary, warnings

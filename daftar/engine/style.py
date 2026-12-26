@@ -90,9 +90,8 @@ RANGES = {
 
 @dataclass(frozen=True)
 class PersonalStyle:
-    """Foydalanuvchi qo'lyozma namunasidan o'lchangan xususiyatlar."""
+    """Yozuvchining qo'li: shrift o'sha, yozilishi o'ziga xos (qarang: `hand.py`)."""
 
-    base_font: str
     slant: float = 0.0
     """Qiyalik, gradus: musbat — o'ngga."""
     stretch: float = 1.0
@@ -101,10 +100,12 @@ class PersonalStyle:
     """Shtrix qalinligi ko'paytiruvchisi."""
     tracking: float = 1.0
     """Harflar orasidagi masofa ko'paytiruvchisi."""
-    wobble: float = 0.55
     drift: float = 0.0
     """Qator asosining beqarorligi (px, 0–8)."""
-    size_scale: float = 1.0
+    tint: tuple[int, int, int] = (0, 0, 0)
+    """Siyoh rangining tayyor rangdan farqi — har ruchkaning siyohi sal boshqacha."""
+    forms: tuple[int, int] | None = None
+    """Harflar shakli shu urug'lardan (kishiniki, daftarniki); None — shriftdagidek."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,10 @@ class PaperTones:
     margin: tuple[int, int, int] = (214, 85, 106)
     strength: float = 1.0
     """Chiziqlar quyuqligi ko'paytiruvchisi."""
+
+
+def _byte(value: int) -> int:
+    return min(255, max(0, value))
 
 
 @dataclass(frozen=True)
@@ -148,7 +153,9 @@ class NotebookStyle:
 
     @property
     def ink_rgb(self) -> tuple[int, int, int]:
-        return (INKS.get(self.ink) or INKS["blue"]).rgb
+        rgb = (INKS.get(self.ink) or INKS["blue"]).rgb
+        r, g, b = self.personal.tint if self.personal else (0, 0, 0)
+        return _byte(rgb[0] + r), _byte(rgb[1] + g), _byte(rgb[2] + b)
 
     @property
     def page_size(self) -> tuple[int, int]:
