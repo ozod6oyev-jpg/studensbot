@@ -1,5 +1,6 @@
 """Koordinata chizmalari: grafik, vektorlar, nuqtalar, fazo, son o'qi va birlik aylana.
 
+[jarayon 1(1;4) 2(3;4) 3(3;1) 1-2-3-1]    [grafik (1;2) (2;4) to'g'ri o'qlar=t,s;S,m]
 [grafik y=x^2 y=x+2 x=-3..3 soha=-1..2]    [vektor a=(3;2) b=(-1;2) yig'indi]
 [koordinata A(1;1) B(4;1) C(2;3) ABC]      [fazo A(2;3;4) a=(1;2;2)]
 [o'q (-2;5] x>7]   [o'q -2 (3) + - +]      [birlik aylana 60]
@@ -14,6 +15,7 @@ import math
 import re
 from collections.abc import Callable
 
+from daftar.engine.math.units import pretty
 from daftar.engine.sketch import Point, Sketch, Spec
 
 _FUNCTIONS: dict[str, Callable[[float], float]] = {
@@ -123,8 +125,14 @@ class Axes:
         ya, yb = (low - 0.6) * u, (low + rows + 0.9) * u
         s.arrow((xa, 0), (xb, 0))
         s.arrow((0, ya), (0, yb))
-        s.label(names[0], (xb, -s.size * 0.55))
-        s.label(names[1], (-s.size * 0.6, yb - s.size * 0.1))
+        if len(names[0]) < 3:
+            s.label(names[0], (xb, -s.size * 0.55))
+        else:  # «t, s» — o'q uchidan nariroqda: sonlar va egri chiziqqa tegmaydi
+            s.note(names[0], (xb + s.size * 0.25, 0), 0.9, anchor=0)
+        if len(names[1]) < 3:
+            s.label(names[1], (-s.size * 0.6, yb - s.size * 0.1))
+        else:
+            s.note(names[1], (0, yb + s.size * 0.65), 0.9, anchor=0.4)
         s.label("0", (-s.size * 0.35, -s.size * 0.42), 0.7)
         mark = s.unit * 0.105
         every = 2 if u < s.size * 1.15 else 1
@@ -153,13 +161,31 @@ _FORMULA = re.compile(
 )
 
 
+_AXES = re.compile(
+    r"o'qlar\s*=\s*(?P<names>[^(=]*?)\s*(?=\(|$|\S+\s*=|nuqtalar\b|to'g'ri\b|\d+-\d|\S\s*\()", re.IGNORECASE
+)
+
+
+def _axis_names(raw: str, default: tuple[str, str]) -> tuple[tuple[str, str], str]:
+    """`o'qlar=t,S` yoki birliklari bilan `o'qlar=t,s;S,m` → («t, s», «S, m»); qolgan matn."""
+    match = _AXES.search(raw)
+    if match is None:
+        return default, raw
+    names = match["names"].strip()
+    parts = []
+    for part in re.split(";" if ";" in names else ",", names):
+        name, comma, unit = (piece.strip() for piece in part.partition(","))
+        parts.append(f"{name}, {pretty(f'1 {unit}')[2:]}" if comma and unit else name)
+    parts += [""] * (2 - len(parts))
+    return (parts[0] or default[0], parts[1] or default[1]), raw[: match.start()] + " " + raw[match.end() :]
+
+
 def _value(text: str) -> float:
     return float(text.replace(",", "."))
 
 
 def _graph(s: Sketch, spec: Spec) -> None:
-    raw = spec.raw
-    axes = re.split(r"[,;]", spec.options.get("o'qlar", "x,y"))
+    names, raw = _axis_names(spec.raw, ("x", "y"))
     interval = _INTERVAL.search(raw)
     x0, x1 = map(_value, interval.groups()) if interval else (-4.0, 4.0)
     if x1 <= x0:
@@ -169,9 +195,9 @@ def _graph(s: Sketch, spec: Spec) -> None:
     for name, source in _FORMULA.findall(raw):
         if ".." in source or name == "soha":
             continue
-        names = set(re.findall(r"[A-Za-z]+", source.replace("√", " "))) - set(_CONSTANTS)
-        names = {n for n in names if len(n) == 1}
-        functions.append(compile_function(source, names.pop() if len(names) == 1 else "x"))
+        letters = set(re.findall(r"[A-Za-z]+", source.replace("√", " "))) - set(_CONSTANTS)
+        letters = {n for n in letters if len(n) == 1}
+        functions.append(compile_function(source, letters.pop() if len(letters) == 1 else "x"))
     if not functions and not points:
         raise ValueError("funksiya yoki nuqtalar yo'q")
     curves = [_sampled(f, x0, x1) for f in functions[:4]]
@@ -181,7 +207,7 @@ def _graph(s: Sketch, spec: Spec) -> None:
     if not ys:
         raise ValueError("oraliqda qiymat yo'q")
     trim = len(ys) // 12 if ys[-1] - ys[0] > 60 else 0
-    plane = Axes(s, (x0, x1), (ys[trim], ys[-1 - trim]), ((axes[0] or "x"), (axes + ["y"])[1]))
+    plane = Axes(s, (x0, x1), (ys[trim], ys[-1 - trim]), names)
 
     for curve in curves:
         run: list[Point] = []
@@ -198,10 +224,65 @@ def _graph(s: Sketch, spec: Spec) -> None:
             raise ValueError("soha uchun funksiya kerak")
         _shade(s, plane, functions, *map(_value, area.groups()))
     placed = [plane.place(*p) for p in points]
-    if len(placed) > 1 and not curves:
+    if len(placed) > 1 and "to'g'ri" in raw.lower().split():
+        s.line(*_fitted(placed), 1.1)
+    elif len(placed) > 1 and not curves:
         s.curve(_through(sorted(placed)), 1.1)
     for point in placed:
         s.dot(point)
+
+
+def _fitted(points: list[Point]) -> tuple[Point, Point]:
+    """Tajriba nuqtalariga eng yaqin to'g'ri chiziq (eng kichik kvadratlar)."""
+    mx, my = sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points)
+    spread = sum((x - mx) ** 2 for x, _ in points)
+    if spread < 1e-9:
+        raise ValueError("nuqtalar tik chiziqda")
+    slope = sum((x - mx) * (y - my) for x, y in points) / spread
+    x0, x1 = min(0.0, *(x for x, _ in points)), max(x for x, _ in points)
+    if abs(my - slope * mx) > 0.12 * max(abs(y) for _, y in points):
+        x0 = min(x for x, _ in points)  # koordinata boshidan o'tmaydigan bog'lanish nuqtalar oralig'ida
+    return (x0, my + slope * (x0 - mx)), (x1, my + slope * (x1 - mx))
+
+
+_STATE = re.compile(rf"([A-Z]|\d)\s*\(\s*({_NUM})\s*[;,]\s*({_NUM})\s*\)")
+_CYCLE = re.compile(r"(?<!\S)[A-Z\d](?:\s*[-–−→]\s*[A-Z\d])+(?!\S)")
+
+
+def _process(s: Sketch, spec: Spec) -> None:
+    """Gaz jarayonlari: `[jarayon 1(1;4) 2(3;4) 3(3;1) 1-2-3-1]`, o'qlari odatda V va p.
+
+    Izobara va izoxora — to'g'ri chiziq, qolgani — ikki holatdan o'tuvchi darajali egri (izoterma, adiabata).
+    """
+    names, raw = _axis_names(spec.raw, ("V", "p"))
+    states = {name: (_value(x), _value(y)) for name, x, y in _STATE.findall(raw)}
+    if len(states) < 2:
+        raise ValueError("holatlar yo'q")
+    match = _CYCLE.search(_STATE.sub(" ", raw))
+    path = re.findall(r"[A-Z\d]", match.group()) if match else list(states)
+    if any(name not in states for name in path):
+        raise ValueError("noma'lum holat")
+    plane = Axes(s, *_bounds(list(states.values())), names)
+    for a, b in itertools.pairwise(path):
+        (x0, y0), (x1, y1) = states[a], states[b]
+        if min(x0, x1, y0, y1) <= 0 or abs(x1 - x0) < 1e-9 * abs(x0) or abs(y1 - y0) < 1e-9 * abs(y0):
+            line = [plane.place(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t) for t in (0.0, 0.55, 1.0)]
+            s.line(line[0], line[2], 1.15)
+            s.arrow(line[0], line[1], 1.15)
+            continue
+        power = math.log(y1 / y0) / math.log(x1 / x0)
+        xs = [x0 + (x1 - x0) * i / 24 for i in range(25)]
+        points = [plane.place(x, y0 * (x / x0) ** power) for x in xs]
+        s.curve(points, 1.15)
+        s.arrow(points[10], points[13], 1.15)
+    placed = {name: plane.place(*state) for name, state in states.items()}
+    middle = (
+        sum(x for x, _ in placed.values()) / len(placed),
+        sum(y for _, y in placed.values()) / len(placed),
+    )
+    for name, point in placed.items():
+        s.dot(point)
+        s.outside(name, point, middle)
 
 
 def _sampled(f: Callable[[float], float], x0: float, x1: float) -> list[Point | None]:
@@ -519,6 +600,7 @@ def _unit_circle(s: Sketch, spec: Spec) -> None:
 
 PLOTS: dict[str, Callable[[Sketch, Spec], None]] = {
     "grafik": _graph,
+    "jarayon": _process,
     "vektor": _vectors,
     "koordinata": _points,
     "fazo": _space,

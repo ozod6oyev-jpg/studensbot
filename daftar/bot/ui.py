@@ -135,9 +135,19 @@ def help_text() -> str:
             "• LaTeX ham ishlaydi: \\frac{a}{b}, \\sqrt[3]{x}, \\vec{F}; aniq formula uchun $...$",
             "Hammasi rasmda — pastdagi tugmada.",
             "",
+            "Fizika masalasi — ustunlarga o'zi joylashadi (Berilgan | XBS | Yechish):",
+            "Berilgan:",
+            "r = 10 sm = 0,1 m",
+            "m = 2 kg",
+            "Topish kerak: F = ?",
+            "Yechish:",
+            "F = mg = 2*9,8 = 19,6 N",
+            "Birliklar oddiy yoziladi: 9,8 m/s2, 10^3 kg/m3, N*m, J/(kg*K), 20 mkF.",
+            "",
             "Jadval — har qatori alohida qatorda:",
             "| № | Yo'l, m | Vaqt, s |",
             "| 1 | 0,2 | 1/2 |",
+            "Kataklarni birlashtirish: << — chapdagisi bilan, ^^ — tepadagisi bilan.",
             "",
             "Chizmalar — alohida qatorda, kvadrat qavsda:",
             "• [grafik y=x^2 y=x+2 x=-3..3 soha=-1..2] • [grafik nuqtalar (0,0) (1,1) (2,4) o'qlar=t,S]",
@@ -149,6 +159,13 @@ def help_text() -> str:
             "• [nur AB] • [parallel a b c burchak=60] • [perpendikulyar a b]",
             "• [kub a=5] • [parallelepiped a=7 b=2 c=4] • [piramida h=6] • [konus r=3 h=5]",
             "• [silindr r=3 h=8] • [shar r=4]",
+            "Fizika chizmalari:",
+            "• [kuchlar N mg F Fishq] • [qiya tekislik 30 N mg Fishq] • [blok m1 m2 T mg]",
+            "• [mayatnik l 30 T mg] • [prujina k m F] • [richag F1 F2 l1 l2] • [otish 45 v0 H L] • [aylanma v a R]",
+            "• [zanjir ε,r R1 (R2 | R3) A K] — | parallel, yonma-yon — ketma-ket",
+            "• [zaryadlar +Q1 -Q2 r=1,5 m F] • [maydon +Q -Q] • [magnit]",
+            "• [linza F=2 d=3] • [ko'zgu 30] • [sinish 45 n=1,5]",
+            "• [grafik S=2t^2 t=0..3 o'qlar=t,s;S,m] • [jarayon 1(1;4) 2(3;4) 3(3;1) 1-2-3-1]",
             "Qalamda yozish: \\qalam{matn}. Shakl va jadval ham qalamda (sozlamada o'zgaradi).",
             "",
             "Katak daftarda raqamlar kataklarga, kasr chizig'i katak chizig'iga tushadi.",
@@ -158,7 +175,7 @@ def help_text() -> str:
 
 def help_keyboard() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    kb.button(text="📐 Matematika yozish (rasmda)", callback_data=Guide(topic="math"))
+    kb.button(text="📐 Matematika va fizika yozish (rasmda)", callback_data=Guide(topic="math"))
     return kb.as_markup()
 
 

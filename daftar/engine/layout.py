@@ -36,7 +36,10 @@ from daftar.engine.math import (
 )
 from daftar.engine.math.nodes import Array, Cls, Node, Row, Space, Sym, Text
 from daftar.engine.math.typeset import DIGIT_PITCH, MARK_PITCH, number_span
+from daftar.engine.math.units import CAPITALS, HEADING, is_compound, unit_node
+from daftar.engine.math.units import SYMBOLS as UNIT_SYMBOLS
 from daftar.engine.paper import Geometry, geometry
+from daftar.engine.problem import Problem, ends_solution, read_problem
 from daftar.engine.shapes import draw_shape, parse_shape
 from daftar.engine.style import NotebookStyle, Paper
 from daftar.engine.symbols import SYMBOLS, Symbol, fitted
@@ -182,6 +185,10 @@ class Builder:
         self.shouting = False
         """Hozirgi satr butunlay bosh harflarda («MAVZU») — undagi so'zlar nom emas."""
         self.warnings: dict[str, None] = {}
+        self.width = geometry(style).text_width
+        """Hozir to'ldirilayotgan ustun kengligi (odatda butun bet)."""
+        self.squeezed = False
+        """Oxirgi formula yoki chizma shu kenglikka sig'may, kichraytirildi yoki bo'lindi."""
         self._measured: dict[str, tuple[float, float, float] | None] = {}
         self._typesetter: Typesetter | None = None
 
@@ -325,12 +332,28 @@ class Builder:
 
     @property
     def max_width(self) -> float:
-        width = geometry(self.style).text_width
-        return math.floor(width / self.cell) * self.cell if self.cell > 0 else width
+        return math.floor(self.width / self.cell + 1e-6) * self.cell if self.cell > 0 else self.width
 
     def fitted(self, box: Box) -> Box:
         """Qatorga sig'maydigan qutini kichraytiradi."""
-        return box.scaled(self.max_width / box.width) if box.width > self.max_width else box
+        if box.width <= self.max_width:
+            return box
+        self.squeezed = self.squeezed or box.width > 1.08 * self.max_width
+        return box.scaled(self.max_width / box.width)
+
+    def listed(self, src: str) -> list[tuple[int, str]]:
+        """Qatorga sig'maydigan `R = 20 Om, U = 150 V, ...` ro'yxati: har tenglik alohida (o'rni bilan)."""
+        if isinstance(src, Exact) or self.typesetter.formula(self.parsed(src)).width <= self.max_width:
+            return [(0, src)]
+        parts, start, depth = [], 0, 0
+        for match in re.finditer(r"[([{]|[)\]}]|[,;]\s+", src):
+            if match.group() in "([{)]}":
+                depth += 1 if match.group() in "([{" else -1
+            elif depth <= 0:
+                parts.append((start, src[start : match.start() + 1]))
+                start = match.end()
+        parts.append((start, src[start:]))
+        return parts if all(re.search(r"[=<>≈≤≥]", part) for _, part in parts) else [(0, src)]
 
     def math(self, src: str) -> list[Atom]:
         """Formula atomlari: LaTeX → TeX qoidalari bilan joylash → qo'lyozma bilan chizish.
@@ -345,6 +368,7 @@ class Builder:
         if box.width <= self.max_width / SHRINK_BEFORE_BREAK:
             boxes = [box]
         else:
+            self.squeezed = True
             boxes = [self.typesetter.formula(part) for part in self._break(row)]
         return [self.box_atom(self.fitted(b)) for b in boxes if b.prims]
 
@@ -425,18 +449,72 @@ class Builder:
         return self.box_atom(box)
 
     def table(self, rows: list[list[str]]) -> Atom | None:
-        """`| a | b |` qatorlaridan chiziqli jadval; katakda oddiy matn ham, formula ham bo'ladi."""
+        """`| a | b |` qatorlaridan chiziqli jadval; katakda oddiy matn ham, formula ham bo'ladi.
+
+        `<<` — katak chapdagisi bilan, `^^` — tepadagisi bilan birlashgan. Betga sig'maydigan keng
+        jadvalda uzun nomlar katak ichida bir necha qatorga yoziladi.
+        """
         columns = max(len(row) for row in rows)
-        cells = [[self.mixed(cell) for cell in row + [""] * (columns - len(row))] for row in rows]
-        node = Array(
-            cells,
-            ["c"] * columns,
-            kind="table",
-            vlines=set(range(columns + 1)),
-            hlines=set(range(len(rows) + 1)),
-        )
-        box = self.typesetter.formula(Row([node]))
+        texts = [[cell.strip() for cell in row] + [""] * (columns - len(row)) for row in rows]
+        spans = _merged_cells(texts)
+        box = Box()
+        for limit in (math.inf, 8, 6, 4.5, 3):
+            node = Array(
+                [
+                    [
+                        self._cell(text, limit * self.size * spans.get((r, c), (1, 1))[1])
+                        for c, text in enumerate(row)
+                    ]
+                    for r, row in enumerate(texts)
+                ],
+                ["c"] * columns,
+                kind="table",
+                spans=spans,
+                vlines=set(range(columns + 1)),
+                hlines=set(range(len(rows) + 1)),
+            )
+            box = self.typesetter.formula(Row([node]))
+            if box.width <= self.max_width:
+                break
         return self.block(box) if box.prims else None
+
+    def _cell(self, text: str, limit: float) -> Row:
+        """Jadval katagi; `limit` dan keng yozuv so'z orasidan bo'linib, ustma-ust yoziladi."""
+        if is_compound(text):
+            return Row([unit_node(text)])
+        heading = HEADING.match(text)
+        pieces = self._pieces(heading["name"] if heading else text)
+        if heading:
+            unit = unit_node(heading["unit"] or heading["inside"])
+            if heading["unit"]:
+                pieces[-1] = pieces[-1] + "," if isinstance(pieces[-1], str) else [*pieces[-1], _COMMA]
+                pieces.append([unit])
+            else:
+                pieces.append([Sym("(", Cls.OPEN), unit, Sym(")", Cls.CLOSE)])
+        lines: list[Row] = []
+        taken: list[str | list[Node]] = []
+        for i in range(len(pieces)):
+            joined = _joined([*taken, pieces[i]]) if i else None
+            if joined is not None and self.typesetter.formula(joined).width <= limit:
+                lines[-1] = joined
+                taken.append(pieces[i])
+            else:
+                taken = [pieces[i]]
+                lines.append(_joined(taken))
+        if len(lines) < 2:
+            return lines[0] if lines else Row()
+        return Row([Array([[line] for line in lines], ["c"], kind="stack")])
+
+    def _pieces(self, text: str) -> list[str | list[Node]]:
+        """Katakdagi so'zlar va formulalar — alohida-alohida."""
+        pieces: list[str | list[Node]] = []
+        position = 0
+        for start, end, src in [*self.spans(text), (len(text), len(text), "")]:
+            pieces += text[position:start].split()
+            if src:
+                pieces.append(self.parsed(src).items)
+            position = end
+        return pieces
 
     def shape(self, line: str) -> Atom | None:
         spec = parse_shape(line)
@@ -494,7 +572,7 @@ class Builder:
 
     def plain_word(self, word: str) -> Atom | None:
         literal = bool(_ENGLISH_APOSTROPHE.search(word))
-        word = self.printed(word)
+        word = self.printed(word, always=self.style.natural and _is_unit_word(word))
         size = self.size
         factor = self.stretch * self.tracking
         pieces: list[tuple[Font | None, int | str, float, float]] = []
@@ -582,6 +660,50 @@ class Builder:
         return cells
 
 
+_OPTION = re.compile(r"(?:^\s*|(?<=\s))([A-Ea-eАБВГ])\)\s*(?=\S)")
+_COMMA = Sym(",", Cls.PUNCT)
+
+
+def _joined(pieces: list[str | list[Node]]) -> Row:
+    """Katakdagi bo'laklar bitta qatorda: yonma-yon so'zlar bitta yozuv, formulalar orasida bo'shliq."""
+    items: list[Node] = []
+    for piece in pieces:
+        last = items[-1] if items else None
+        if isinstance(piece, str) and isinstance(last, Text) and not last.capitals:
+            items[-1] = Text(f"{last.text} {piece}")
+            continue
+        if items:
+            items.append(Space(0.3))
+        items += [Text(piece)] if isinstance(piece, str) else piece
+    return Row(items)
+
+
+def _merged_cells(texts: list[list[str]]) -> dict[tuple[int, int], tuple[int, int]]:
+    """`<<` va `^^` belgilari qaysi katakka qo'shilishini topadi (belgilarning o'zi o'chiriladi)."""
+    spans: dict[tuple[int, int], tuple[int, int]] = {}
+    for r, row in enumerate(texts):
+        for c, text in enumerate(row):
+            if text in ("<<", "^^"):
+                continue
+            wide = 1
+            while c + wide < len(row) and row[c + wide] == "<<":
+                wide += 1
+            high = 1
+            while r + high < len(texts) and texts[r + high][c] == "^^":
+                high += 1
+            if wide > 1 or high > 1:
+                spans[r, c] = (high, wide)
+    for row in texts:
+        row[:] = ["" if text in ("<<", "^^") else text for text in row]
+    return spans
+
+
+def _is_unit_word(word: str) -> bool:
+    """`mkC,`, `kV/m`, `Pa` — bosh harfi bor birlik: matnda ham bosma harf bilan."""
+    parts = re.split(r"[/·]", word.strip(".,;:!?()"))
+    return parts[0] in CAPITALS or (len(parts) > 1 and all(part in UNIT_SYMBOLS for part in parts))
+
+
 def _draw_nothing(pen: Pen, x: float, baseline: float) -> None:
     return None
 
@@ -646,6 +768,10 @@ def snap_to_cells(atoms: list[Atom], cell: float) -> list[Atom]:
             out.append(atom)
             continue
         if atom.kind in SNAPPED:
+            after = next((a.kind for a in atoms[i + 1 : i + 3] if a.kind != Kind.SPACE), None)
+            if atom.kind == Kind.MATH and after == Kind.WORD:
+                out.append(atom)  # keyingi so'z katakka bog'lanmaydi — orada ortiqcha joy qolmasin
+                continue
             cells = max(1, math.ceil(atom.width / cell - 0.12))
             out.append(replace(atom, width=cells * cell))
             continue
@@ -687,10 +813,13 @@ def build_atoms(paragraph: str, builder: Builder, offset: int = 0) -> list[Atom]
         if i in spans:
             end, src = spans[i]
             flush()
-            for atom in builder.math(src):
-                atom.start = offset + i
-                atoms.append(atom)
-            last_word = src
+            for shift, part in builder.listed(src):
+                if shift:
+                    push_space(i + shift - 1)
+                for atom in builder.math(part):
+                    atom.start = offset + i + shift
+                    atoms.append(atom)
+                last_word = part
             i = end
             continue
         ch = paragraph[i]
@@ -770,6 +899,26 @@ class Spacer:
         self.lines: list[Line] = []
         self._last: int | None = None
         self._last_descent = 0.0
+
+    def copy(self) -> Spacer:
+        other = Spacer(self.gap)
+        other.lines, other._last, other._last_descent = list(self.lines), self._last, self._last_descent
+        return other
+
+    def hanging(self, total: int) -> float:
+        """Shu ustun `total` qatorli blokning oxirgi qatoridan qancha pastga chiqadi."""
+        return self._last_descent - (total - 1 - self._last) * self.gap if self._last is not None else 0.0
+
+    def new_page(self, left: int) -> None:
+        self.lines += [Line([]) for _ in range(left)]
+        self._last = None
+
+    def add_block(self, lines: list[Line], hanging: float) -> None:
+        """Oralari hisoblab bo'lingan qatorlar (masala ustunlari) — o'zgarishsiz qo'yiladi."""
+        self.add(lines[0])
+        self.lines += lines[1:]
+        self._last = len(self.lines) - 1
+        self._last_descent = hanging
 
     def _claim(self, atom: Atom, extent: float, share: float) -> float:
         return min(extent, share * self.gap) if atom.kind in (Kind.WORD, Kind.CELL) else extent
@@ -900,89 +1049,245 @@ def normalize(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "").replace("\u00a0", " ")
 
 
-def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font | None) -> Layout:
-    geo = geometry(style)
-    builder = Builder(style, primary, secondary)
-    spacer = Spacer(style.row_gap)
-    all_lines = spacer.lines
+class Flow:
+    """Paragraflarni berilgan kenglikda qatorlarga joylaydi: butun bet yoki masalaning bitta ustuni."""
 
-    source = normalize(text)
-    if style.math and style.natural:
-        builder.indexed = index_letters(source)
-    offset = 0
-    skip = 0
-    paragraphs = source.split("\n")
-    table: list[tuple[int, list[str]]] = []
+    def __init__(self, builder: Builder, width: float, per_page: int, columns: bool = False) -> None:
+        self.builder = builder
+        self.width = width
+        self.per_page = per_page
+        self.columns = columns
+        """«Berilgan | Yechish» ustunlari chiziladimi (ustunning ichida — yo'q)."""
+        self.spacer = Spacer(builder.style.row_gap)
 
-    def flush_table() -> None:
-        # Uzun jadval betga sig'adigan bo'laklarga bo'linadi.
-        chunk = max(2, geo.lines_per_page - 3)
-        for i in range(0, len(table), chunk):
-            part = table[i : i + chunk]
-            atom = builder.table([row for _, row in part])
-            if atom is not None:
-                atom.start = part[0][0]
-                spacer.add(Line([(0.0, atom)]))
-        table.clear()
-
-    for number, paragraph in enumerate(paragraphs):
-        start, offset = offset, offset + len(paragraph) + 1
-        if skip:
-            skip -= 1
-            continue
-        block = (_system(paragraphs[number:]) or _matrix(paragraphs[number:])) if style.math else None
-        if block is not None:
-            flush_table()
-            atoms = builder.rows(
-                block.lines,
-                head=block.head,
-                tail=block.tail,
-                kind=block.kind,
-                left=block.left,
-                right=block.right,
-            )
-            for atom in atoms:
-                atom.start = start
-                spacer.add(Line([(0.0, atom)]))
-            skip = block.count - 1
-            continue
+    def step(self, lines: list[tuple[int, str]], n: int) -> int:
+        """`lines[n]` dan boshlangan paragraf yoki blokni joylaydi; nechta qator olganini qaytaradi."""
+        builder, spacer = self.builder, self.spacer
+        builder.width = self.width
+        start, paragraph = lines[n]
+        if builder.style.math:
+            count = self._problem(lines, n) if self.columns else 0
+            count = count or self._system(lines, n) or self._table(lines, n)
+            if count:
+                return count
         builder.shouting = not any(ch.islower() for ch in paragraph) and bool(_LONG_CAPS.search(paragraph))
-        if style.math and _TABLE_ROW.match(paragraph):
-            if not _TABLE_RULE.match(paragraph):
-                table.append((start, paragraph.strip()[1:-1].split("|")))
-            continue
-        flush_table()
-        shape = builder.shape(paragraph) if style.math else None
+        shape = builder.shape(paragraph) if builder.style.math else None
         if shape is not None:
             shape.start = start
             spacer.add(Line([(0.0, shape)]))
-            continue
-        if not paragraph.strip():
-            spacer.add(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
-            continue
+            return 1
+        options = self._options(paragraph, start) if builder.style.math and builder.style.natural else []
+        for line in options:
+            spacer.add(line)
+        if options:
+            return 1
         heading = paragraph.startswith("# ")
+        rows = self._rows(paragraph[2:].strip(), start + 2) if heading else self._rows(paragraph, start)
+        if not rows:
+            spacer.add(Line([]))  # bo'sh qator — daftarda tashlab ketilgan joy
+            return 1
         if heading:
-            atoms = paragraph_atoms(paragraph[2:].strip(), builder, start + 2)
-            if atoms:
-                atoms[0].start = start  # `#` belgisi sarlavha bilan birga ko'chadi
-        else:
-            atoms = paragraph_atoms(paragraph, builder, start)
-        if builder.cell > 0:
-            atoms = snap_to_cells(atoms, builder.cell)
-        lines = wrap(atoms, geo.text_width, builder.cell)
-        if not lines:
-            spacer.add(Line([]))
-            continue
-        for line in lines:
+            rows[0].atoms[0][1].start = start  # `#` belgisi sarlavha bilan birga ko'chadi
+        for line in rows:
             if heading:
-                last_x, last = line.atoms[-1]
-                shift = max(0.0, (geo.text_width - last_x - last.width) / 2)
+                shift = max(0.0, (self.width - _extent(line)) / 2)
                 if builder.cell > 0:
                     shift = round(shift / builder.cell) * builder.cell
                 line.atoms = [(x + shift, atom) for x, atom in line.atoms]
             spacer.add(line)
-    flush_table()
+        return 1
 
-    per_page = geo.lines_per_page
+    def _rows(self, text: str, start: int, width: float | None = None) -> list[Line]:
+        """Oddiy paragraf qatorlari."""
+        builder = self.builder
+        width = self.width if width is None else width
+        builder.width = width
+        atoms = paragraph_atoms(text, builder, start) if text.strip() else []
+        if builder.cell > 0:
+            atoms = snap_to_cells(atoms, builder.cell)
+        return wrap(atoms, width, builder.cell)
+
+    def _options(self, text: str, start: int) -> list[Line]:
+        """Test javoblari bir qatorda yozilgan bo'lsa (`A) 5 N B) 10 N C) 15 N`) — teng ustunlarda."""
+        marks = [m for m in _OPTION.finditer(text)]
+        letters = "".join(m[1] for m in marks)
+        if len(marks) < 3 or marks[0].start() or letters.upper() not in ("ABC", "ABCD", "ABCDE", "АБВГ"):
+            return []
+        ends = [*(m.start() for m in marks[1:]), len(text)]
+        parts = [text[m.start() : end].strip() for m, end in zip(marks, ends, strict=True)]
+        for columns in (len(parts), 2):
+            width = self.width / columns
+            if self.builder.cell > 0:
+                width = math.floor(width / self.builder.cell) * self.builder.cell
+            cells = [self._rows(part, start, width) for part in parts]
+            if all(len(rows) == 1 for rows in cells):
+                lines = []
+                for i in range(0, len(cells), columns):
+                    row = cells[i : i + columns]
+                    lines.append(
+                        Line(
+                            [(k * width + x, atom) for k, rows in enumerate(row) for x, atom in rows[0].atoms]
+                        )
+                    )
+                for line in lines:
+                    for _, atom in line.atoms:
+                        atom.start = start
+                return lines
+        return []
+
+    def _system(self, lines: list[tuple[int, str]], n: int) -> int:
+        texts = [text for _, text in lines[n:]]
+        block = _system(texts) or _matrix(texts)
+        if block is None:
+            return 0
+        atoms = self.builder.rows(
+            block.lines, head=block.head, tail=block.tail, kind=block.kind, left=block.left, right=block.right
+        )
+        for atom in atoms:
+            atom.start = lines[n][0]
+            self.spacer.add(Line([(0.0, atom)]))
+        return block.count
+
+    def _table(self, lines: list[tuple[int, str]], n: int) -> int:
+        count = 0
+        rows: list[tuple[int, list[str]]] = []
+        while n + count < len(lines) and _TABLE_ROW.match(lines[n + count][1]):
+            start, text = lines[n + count]
+            if not _TABLE_RULE.match(text):
+                rows.append((start, text.strip()[1:-1].split("|")))
+            count += 1
+        # Uzun jadval betga sig'adigan bo'laklarga bo'linadi.
+        chunk = max(2, self.per_page - 3)
+        for i in range(0, len(rows), chunk):
+            part = rows[i : i + chunk]
+            atom = self.builder.table([row for _, row in part])
+            if atom is not None:
+                atom.start = part[0][0]
+                self.spacer.add(Line([(0.0, atom)]))
+        return count
+
+    def _problem(self, lines: list[tuple[int, str]], n: int) -> int:
+        """«Berilgan | XBS | Yechish» ustunlari. Yechim chap ustun tugaguncha o'ngda, davomi — butun enida.
+
+        Ustunlar bitta blok: hammasining matndagi o'rni bir xil, shuning uchun bet chegarasi ularni bo'lmaydi.
+        """
+        problem = read_problem([text for _, text in lines[n : n + 24]])
+        if problem is None:
+            return 0
+        builder, start = self.builder, lines[n][0]
+        left, edges, rule = self._given(problem, start)
+        pad = builder.cell or 0.35 * builder.size
+        x = edges[-1] + pad
+        right = Flow(builder, self.width - x, self.per_page)
+        if right.width < 0.36 * self.width:
+            return 0
+        for text in problem.solve:
+            right.step([(start, text)], 0)
+        used = problem.count
+        while n + used < len(lines) and not ends_solution(lines[n + used][1]):
+            taken = self._beside(left, right, lines, n + used)
+            if not taken:
+                break
+            used += taken
+        total = max(len(left.lines), len(right.spacer.lines))
+        if total > self.per_page:
+            return 0
+        rows = [Line([]) for _ in range(total)]
+        for shift, column in ((0.0, left.lines), (x, right.spacer.lines)):
+            for row, line in zip(rows, column, strict=False):
+                row.atoms += [(shift + at, atom) for at, atom in line.atoms]
+        rows[0].atoms.insert(0, (0.0, self._rules(edges, rule, len(left.lines))))
+        for row in rows:
+            for _, atom in row.atoms:
+                atom.start = start
+        at = len(self.spacer.lines) % self.per_page
+        if at and at + 1 + total > self.per_page:
+            self.spacer.new_page(self.per_page - at)  # masala ikki betga bo'linmaydi
+        self.spacer.add_block(rows, max(left.hanging(total), right.spacer.hanging(total)))
+        return used
+
+    def _given(self, problem: Problem, start: int) -> tuple[Spacer, list[float], int]:
+        """Chap ustun qatorlari, tik chiziqlar o'rni va «topish kerak» dan oldingi qator raqami."""
+        cell, size = self.builder.cell, self.builder.size
+        limit = (0.32 if problem.converted else 0.44) * self.width
+        si_title = "XBS:" if problem.converted else ""
+        given = [
+            (self._rows(text, start, limit), self._rows(si, start, limit))
+            for text, si in [(problem.title, si_title), *problem.given]
+        ]
+        find = [(rows, []) for text in problem.find for rows in [self._rows(text, start, limit)]]
+
+        def edge(width: float) -> float:
+            return math.ceil(width / cell + 0.3) * cell if cell > 0 else width + 0.35 * size
+
+        edges = [edge(max(_extent(line) for rows, _ in given + find for line in rows))]
+        shift = edges[0] + (cell or 0.35 * size)
+        if problem.converted:
+            edges.append(edge(shift + max(_extent(line) for _, rows in given for line in rows)))
+        spacer, rule = Spacer(self.builder.style.row_gap), 0
+        for number, (first, second) in enumerate(given + find):
+            for i in range(max(len(first), len(second))):
+                atoms = list(first[i].atoms) if i < len(first) else []
+                atoms += [(shift + x, atom) for x, atom in second[i].atoms] if i < len(second) else []
+                spacer.add(Line(atoms))
+            if number == len(given) - 1 and find:
+                rule = len(spacer.lines)
+        return spacer, edges, rule
+
+    def _beside(self, left: Spacer, right: Flow, lines: list[tuple[int, str]], n: int) -> int:
+        """Yechimning navbatdagi qismi o'ng ustunga yoziladi; pastda, butun enida yozgan ma'qul bo'lsa — 0."""
+        builder = self.builder
+        height, filled = len(left.lines), len(right.spacer.lines)
+        if filled >= height:
+            return 0
+        saved = right.spacer.copy()
+        builder.squeezed = False
+        taken = right.step(lines, n)
+        tight = builder.squeezed
+        below = Flow(builder, self.width, self.per_page)
+        builder.squeezed = False
+        below.step(lines, n)
+        if (tight and not builder.squeezed) or height + len(below.spacer.lines) < len(right.spacer.lines):
+            right.spacer = saved
+            return 0
+        return taken
+
+    def _rules(self, edges: list[float], rule: int, height: int) -> Atom:
+        """Ustunlar orasidagi tik chiziqlar va «topish kerak» ustidagi yotiq chiziq."""
+        builder, gap = self.builder, self.builder.style.row_gap
+        drop = builder.cell or builder.typesetter.ruled_offset or 0.36 * gap
+        pen = builder.typesetter.rule * 0.9
+        ends = [rule or height] * (len(edges) - 1) + [height]
+        box = Box()
+        for x, end in zip(edges, ends, strict=True):
+            box.prims.append(Rule(x, drop - gap, x, (end - 1) * gap + drop, pen, drawing=True))
+        if rule:
+            y = (rule - 1) * gap + drop
+            box.prims.append(Rule(0.0, y, edges[-1], y, pen, drawing=True))
+        return builder.box_atom(box)
+
+
+def _extent(line: Line) -> float:
+    return max((x + atom.width for x, atom in line.atoms if atom.kind != Kind.SPACE), default=0.0)
+
+
+def layout_text(text: str, style: NotebookStyle, primary: Font, secondary: Font | None) -> Layout:
+    geo = geometry(style)
+    builder = Builder(style, primary, secondary)
+    source = normalize(text)
+    if style.math and style.natural:
+        builder.indexed = index_letters(source)
+    lines: list[tuple[int, str]] = []
+    offset = 0
+    for paragraph in source.split("\n"):
+        lines.append((offset, paragraph))
+        offset += len(paragraph) + 1
+
+    flow = Flow(builder, geo.text_width, geo.lines_per_page, columns=True)
+    n = 0
+    while n < len(lines):
+        n += flow.step(lines, n)
+
+    all_lines, per_page = flow.spacer.lines, geo.lines_per_page
     pages = [all_lines[i : i + per_page] for i in range(0, len(all_lines), per_page)] or [[]]
     return Layout(source, geo, all_lines, pages, list(builder.warnings))

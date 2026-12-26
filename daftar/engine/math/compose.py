@@ -326,7 +326,7 @@ def _rate(items: list[Node], start: int, left: list[Node], right: list[Node]) ->
     top, bottom = _word(left[digits:]), _word([*right[:-1], _core(right[-1])])
     if top not in RATE_TOP or bottom not in RATE_BOTTOM:
         return None
-    unit: Node = Text(f"{top}/{bottom}")
+    unit: Node = Text(f"{top}/{bottom}", capitals=True)
     last = right[-1]
     return digits, Scripts(unit, last.sub, last.sup) if isinstance(last, Scripts) else unit
 

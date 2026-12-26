@@ -39,6 +39,16 @@ class Text(Node):
 
     text: str
     cls: Cls = Cls.ORD
+    capitals: bool = False
+    """Fizik birlik (kV, Pa): bosh harflari doim bosmada."""
+
+
+@dataclass
+class Unit(Node):
+    """Bir necha darajali birlik (`N·m²/C²`) — kataklarga bo'linmay, yaxlit yoziladi."""
+
+    body: Row
+    cls: Cls = Cls.ORD
 
 
 @dataclass
@@ -113,6 +123,8 @@ class Array(Node):
     """matrix | cases | table | aligned"""
     left: str = "."
     right: str = "."
+    spans: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
+    """Birlashgan jadval kataklari: (qator, ustun) → (nechta qator, nechta ustun)."""
     vlines: set[int] = field(default_factory=set)
     """Vertikal chiziq turadigan ustun chegaralari (0 — chap chet)."""
     hlines: set[int] = field(default_factory=set)

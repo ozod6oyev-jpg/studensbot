@@ -23,6 +23,7 @@ from daftar.engine.math.nodes import (
     Stack,
     Sym,
     Text,
+    Unit,
 )
 from daftar.engine.render import layout_for
 from daftar.engine.shapes import parse_shape
@@ -38,6 +39,8 @@ def lin(node) -> str:
             return node.ch
         case Text():
             return f"‹{node.text}›"
+        case Unit():
+            return f"«{lin(node.body)}»"
         case Space():
             return " "
         case Frac():

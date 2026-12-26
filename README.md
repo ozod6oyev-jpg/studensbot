@@ -40,6 +40,9 @@ studensbot/
 │       ├── ink.py         qalam: tebranish, siyoh, chiziqlar
 │       ├── render.py      PNG/JPEG va vektor PDF
 │       ├── shapes.py      geometrik shakllar va grafiklar
+│       ├── physics.py     fizika chizmalari: kuchlar, optika, maydon
+│       ├── circuit.py     elektr zanjirlari
+│       ├── problem.py     masala: Berilgan | XBS | Yechish
 │       ├── symbols.py     shriftda yo'q belgilar (qalam harakatlari)
 │       ├── data/          fonts.json (shriftlar ro'yxati), symbols.json
 │       └── math/          matematika: parser → TeX qoidalari bilan joylash
@@ -79,6 +82,14 @@ uv run python -m daftar.engine -f matn.txt -o daftar.pdf
 - Matematika oddiy yoziladi: `(x+1)/(x-2)`, `x^2`, `√(x+1)`, `lim x->0`, `∫_0^1 x^2 dx`, `(1 2; 3 4)`, `{ x+y=5; x-y=1`;
   LaTeX ham ishlaydi. Tushunarsiz joy haqida bot yozuvdan keyin aytadi. Namunalar: `daftar/notebook/cheatsheet.py`.
 - Koordinata chizmalari: `[vektor a=(3;1)]`, `[koordinata A(1;1) B(5;1)]`, `[fazo A(2;3;4)]`, `[o'q (-2;5]]`.
+- Fizika masalasi `Berilgan: … Topish kerak: … Yechish: …` qatorlaridan ustunlarga o'zi joylashadi
+  (Berilgan | XBS | Yechish; `r = 10 sm = 0,1 m` dagi ikkinchi qiymat XBS ustuniga tushadi).
+- Birliklar oddiy yoziladi: `9,8 m/s2`, `8,8*10^3 kg/m3`, `4200 J/(kg*K)`. Indekslar: `F_ishq`, `t_o'rt`, `ε0`.
+- Jadval kataklarini birlashtirish: `<<` — chapdagisi bilan, `^^` — tepadagisi bilan. Test variantlari
+  `A) … B) … C) …` teng ustunlarda turadi.
+- Fizika chizmalari: `[kuchlar N mg F]`, `[qiya tekislik 30 N mg Fishq]`, `[zanjir ε,r R1 (R2 | R3) A]`,
+  `[zaryadlar +Q1 -Q2 r=1,5 m]`, `[linza F=2 d=3]`, `[jarayon 1(1;4) 2(3;4) 3(3;1) 1-2-3-1]`;
+  o'qlari birlikli grafik: `[grafik S=2t^2 t=0..3 o'qlar=t,s;S,m]`, tajriba nuqtalariga `to'g'ri` chiziq.
 - «Yangi daftar» besh fanni taklif qiladi (`daftar/notebook/subjects.py`): matematika, fizika, ingliz tili — katak,
   dinshunoslik — yo'l-yo'l, kompyuter grafikasi — oq A4 varaq.
 - Buyruq faqat `/start`; qolgani tugmalarda.

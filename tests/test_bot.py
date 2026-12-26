@@ -27,6 +27,7 @@ from daftar.bot import ui
 from daftar.bot.app import create_dispatcher
 from daftar.config import Access, Config
 from daftar.engine.style import Paper
+from daftar.notebook.cheatsheet import SHEETS
 from daftar.store import Store
 
 OWNER = 1001
@@ -338,7 +339,7 @@ def test_help_fits_one_message(h: Harness):
 
 def test_guide_button_sends_pictures(h: Harness):
     album = [c for c in h.press(ui.Guide(topic="math").pack()) if isinstance(c, SendMediaGroup)]
-    assert len(album) == 1 and len(album[0].media) == 3
+    assert len(album) == 1 and len(album[0].media) == len(SHEETS) <= 10
 
 
 def test_unclear_maths_is_reported_after_writing(h: Harness):

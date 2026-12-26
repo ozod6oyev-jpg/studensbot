@@ -53,6 +53,7 @@ from daftar.engine.math.tables import (
     WRAPPERS,
     char_class,
 )
+from daftar.engine.math.units import is_compound, is_definition, match_unit, unit_node
 
 MAX_DEPTH = 24
 _NAME = re.compile(r"[a-zA-Z]+")
@@ -85,18 +86,24 @@ _BIG = frozenset(
 _LIMITS = re.compile(r"\\(limits|nolimits)(?![a-zA-Z])\s*")
 _POWER = re.compile(r"[+\-−]?\d+(?:\.\d+)?|[+\-−](?=[a-zA-Zα-ω(\\{])")
 _INDEX_PAIR = re.compile(r"\d(?:,\d)+(?![\d,])")
-_INDEX_RUN = re.compile(r"[a-zA-Z0-9]+")
+_INDEX_RUN = re.compile(r"[a-zA-Z0-9]*[oOgG]'[a-zA-Z]+|[a-zA-Z0-9]+")
+"""`F_ishq`, `t_o'rt` (canonical apostrofni bir xil qiladi)."""
+_GREEK_INDEX = re.compile(r"(\d{1,2})(?!\d|[.,]\d)")
 _ROOT_INDEX = re.compile(f"([{''.join(SUPERSCRIPTS)}]+)√")
 _APPROACH = re.compile(
     r"\s*(?P<open>[(\[])?\s*(?P<var>[a-zA-Zα-ω](?:_?\w)?)\s*(?:->|→|\\to(?![a-zA-Z]))\s*(?P<to>[^\s()\[\],;]+)"
 )
 _LOG_BASE = re.compile(r"(\d+)(?=\s*[a-zA-Z(√α-ω]|\s+\d)")
+_PIECE_END = re.compile(r"[;\n]|,(?!\d)")
 _ATTACHED = re.compile(r"(\d{1,2})(?!\d|[.,]\d)")
 _PRIMES = str.maketrans({"′": "'", "″": "''", "‴": "'" * 3, **dict.fromkeys("’‘ʻʼ`", "'")})
 _SAME = str.maketrans(dict(zip("⟂⩽⩾⟶⟹⟺⟵•∙⋅∶∣⁄∕△ϕϵµ", "⊥≤≥→⇒⇔←···:|//∆φεμ", strict=True)))
 """Har xil klaviatura va dasturlardan kelgan bir xil ma'noli belgilar."""
 _DEGREE = re.compile(r"\s*\^\s*(?:\\circ(?![a-zA-Z])|\{\s*\\circ\s*\}|[∘°]|(?<=\d\^)[oо](?![a-zA-Z]))")
 """45^\\circ, 45^o — daraja belgisi."""
+
+
+_GREEK_NAMES = frozenset("αβγδεζηθικλμνξρστφχψωΦΨΩ")
 
 
 def parse(
@@ -291,7 +298,7 @@ class Parser:
             after = self.src[run.end() : run.end() + 1]
             if after not in ("^", "_"):
                 self.i = run.end()
-                if len(run.group()) > 2 and run.group().isalpha():
+                if len(run.group()) > 2 and run.group().replace("'", "").isalpha():
                     return Row([Text(run.group())])  # F_ishq, x_max
                 return self.sub(run.group())
         return self.arg()
@@ -404,6 +411,8 @@ class Parser:
         if ch == "&":
             self.i += 1
             return None
+        if self.natural and (unit := self.unit(before, gap)) is not None:
+            return unit
         if ch.isascii() and ch.isalpha():
             node = self.bare_word(before, gap)
             if node is not None:
@@ -427,6 +436,8 @@ class Parser:
         if node is not None:
             return node
         self.i += 1
+        if self.natural and ch in _GREEK_NAMES:
+            return self.greek(ch)
         if ch in "-–—":
             ch = "−"
         elif ch == "~":
@@ -488,12 +499,41 @@ class Parser:
             return Text(word, Cls.OP)
         if word in GREEK_WORDS:
             self.i = after
-            return Sym(GREEK_WORDS[word])
+            return self.greek(GREEK_WORDS[word])
+        if word == "const":
+            self.i = after
+            return Text(word)
         # `sinx`, `lny` — funksiya va o'zgaruvchi qo'shib yozilgan.
         if len(word) > 2 and word[:-1] in BARE_FUNCTIONS and word[-1] in "xyzt":
             self.i = after - 1
             return Text(word[:-1], Cls.OP)
         return self.attached_index()
+
+    def unit(self, before: list[Node], gap: bool) -> Node | None:
+        """Sondan keyingi fizik birlik: `9,8 m/s2`, `3*10^-6 C`, `(0,91 +- 0,12) m/s^2`; `[a] = m/s^2`."""
+        if not (self.src[self.i].isalpha() and before):
+            return None
+        last = before[-1].base if isinstance(before[-1], Scripts) else before[-1]
+        if not isinstance(last, Sym):
+            return None
+        number = last.ch.isdigit()
+        measured = len(before) > 1 and isinstance(before[-2], Sym) and before[-2].ch + last.ch == "]="
+        measured = measured or (last.ch == "=" and is_definition(self.src))
+        if not (number or last.ch == ")" or measured):
+            return None
+        match = match_unit(self.src, self.i, gap=gap, sure=number)
+        if match is None or (measured and not is_compound(match.group())):
+            return None
+        self.i = match.end()
+        return unit_node(match.group())
+
+    def greek(self, ch: str) -> Node:
+        """`ε0`, `φ1`, `λ12` — yunon harfidan keyingi raqam doim indeks (π dan tashqari)."""
+        digits = _GREEK_INDEX.match(self.src, self.i) if ch in _GREEK_NAMES else None
+        if digits is None or self.src[self.i - 1] in "^_":
+            return Sym(ch)
+        self.i = digits.end()
+        return Scripts(Sym(ch), Row([Sym(d) for d in digits[1]]), auto=True)
 
     def attached_index(self) -> Node | None:
         """`x1 = 2`, `A1B1` → x₁, A₁B₁. Shu formulada yolg'iz `x` ham bo'lsa, `x2` noaniq — yozilganidek qoladi."""
@@ -509,12 +549,21 @@ class Parser:
             bare = re.search(
                 rf"(?<![A-Za-z]){letter}(?![A-Za-z0-9_])|(?<=\d){letter}(?![A-Za-z0-9_])", self.src
             )
-            if bare:
+            if bare and not self.numbered(letter, digits[1]):
                 self.warn(f"«{letter}{digits[1]}» noaniq: daraja bo'lsa {letter}^{digits[1]}, "
                           f"indeks bo'lsa {letter}_{digits[1]} deb yozing")  # fmt: skip
                 return None
         self.i = digits.end()
         return Scripts(Sym(letter), Row([Sym(d) for d in digits[1]]), auto=True)
+
+    def numbered(self, letter: str, digits: str) -> bool:
+        """`R = R1 + R2`: shu ifodaning o'zida `R1` bor — `R2` ham indeks. `R23` hech qachon daraja emas."""
+        if letter.isupper() and len(digits) == 2:
+            return True
+        cuts = [0, *(m.end() for m in _PIECE_END.finditer(self.src)), len(self.src)]
+        start = max(cut for cut in cuts if cut <= self.i)
+        end = min(cut for cut in cuts if cut > self.i)
+        return re.search(rf"(?<![A-Za-z\\^_]){letter}[01](?!\d|[.,]\d)", self.src[start:end]) is not None
 
     @staticmethod
     def after_number(before: list[Node]) -> bool:

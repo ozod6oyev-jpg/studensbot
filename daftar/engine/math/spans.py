@@ -25,6 +25,7 @@ from daftar.engine.math.tables import (
     VULGAR,
     WRAPPERS,
 )
+from daftar.engine.math.units import SYMBOLS, is_compound, needs_setting, without_units
 
 
 class Exact(str):
@@ -57,7 +58,11 @@ _NATURAL_SIGN = re.compile(rf"[{_GREEK}{re.escape(_SIGNS)}]")
 _LIST_MARK = re.compile(r"\(?\w{1,3}\)[.,]?")
 _APOSTROPHE_WORD = re.compile(r"[a-zA-Z]['’ʻ‘`][a-zA-Z]")
 _KNOWN = frozenset(
-    BARE_FUNCTIONS | LIMIT_WORDS | set(GREEK_WORDS) | set(WRAPPERS) | {"sqrt", "cbrt", "root", "abs", "int"}
+    BARE_FUNCTIONS
+    | LIMIT_WORDS
+    | set(GREEK_WORDS)
+    | set(WRAPPERS)
+    | {"sqrt", "cbrt", "root", "abs", "int", "const"}
 )
 _CALL = re.compile(
     rf"(?<![a-zA-Z])(?:{'|'.join(sorted(_KNOWN | {'sum', 'prod'}, key=len, reverse=True))})\s*[\d(_^\[]"
@@ -74,6 +79,9 @@ _BRACES = re.compile(r"\{[^{}]*\}")
 _ROWS = re.compile(r"[(\[|][^()\[\]|;]*\S\s+[^()\[\];]*;[^()\[\]]*[)\]|]")
 _EQUATION = re.compile(r"[=<>+]")
 _RATE = re.compile(r"\d\s*(?:[a-zA-Z]{1,3})/(?:[a-zA-Z]{1,4})(?:\^?[23²³])?[.,;)]*$")
+
+_LITERAL = re.compile(r"[(]?(?:[TtNn]/[Rr]|n/a)[.,;:)]*")
+"""Kasr emas, qisqartma: T/r — tartib raqami."""
 
 STOP_WORDS = frozenset(
     [
@@ -207,6 +215,10 @@ def is_mathish(token: str, natural: bool = False) -> bool:
         return False
     if natural and (_APOSTROPHE_WORD.search(token) or not token.strip("_")):
         return False
+    if natural and _LITERAL.fullmatch(token):
+        return False
+    if natural and is_compound(token.strip(".,;:")):
+        return not token.strip(".,;:").endswith(("/soat", "/min", "/kun"))
     if natural and not token.strip(".,;:!'’"):
         return token.strip(",;") == "..."  # a₁, a₂, ..., aₙ
     for word in _WORD.findall(token):
@@ -214,6 +226,8 @@ def is_mathish(token: str, natural: bool = False) -> bool:
             continue
         if natural and word.isupper() and len(word) <= 6:
             continue
+        if natural and word == "as" and re.search(r"\das", token):
+            continue  # v^2 = 2as
         if natural and word[:-1] in BARE_FUNCTIONS and word[-1] in "xyzt":
             continue
         if len(word) > 3 or (word.lower() in STOP_WORDS and not (natural and word == "an")):
@@ -235,11 +249,12 @@ def _reads_as_math(text: str, indexed: frozenset[str], every: bool) -> bool:
         or _TYPED.search(text)
         or _PRIME.search(text)
         or _CALL.search(text)
+        or needs_setting(text)
     ):
         return True
     if _FUNCTION.search(text) and len(text.split()) > 1:
         return True
-    if _SLASH.search(text) and not _RATE.search(text):
+    if _SLASH.search(text) and _SLASH.search(without_units(_RATE.sub("0", text))):
         return True
     if _DASH.search(text) or _BRACES.search(text) or _ROWS.search(text) or _BARS.search(text):
         return True
@@ -291,6 +306,7 @@ def math_spans(
 
 
 _OPERATOR_END = re.compile(r"[=+\-−–—*·×:/<>≤≥≠≈±÷(\[{|→∈⊂∪∩⊥∥]$")
+_NUMBER_END = re.compile(r"(?:^|[^a-zA-Z\d.,])[\d.,]*\d$")
 _OPERATOR_START = re.compile(r"[=+\-−*·×/<>≤≥≠≈±÷)\]}|→∈⊂∪∩⊥∥]")
 
 
@@ -308,7 +324,9 @@ def _groups(text: str, group: list[Token], tokens: list[Token], at: int) -> list
         letters = bare.isalpha() and bare.isascii() and len(bare) > 1
         known = bare in _KNOWN or bare.isupper() or (len(bare) == 2 and bare[0] == "d")
         known = known or (bare[:-1] in BARE_FUNCTIONS and bare[-1] in "xyzt")
-        unit = bare in UNITS and token(k - 1)[-1:].isdigit()
+        unit = (bare in UNITS or bare in SYMBOLS) and _NUMBER_END.search(token(k - 1)) is not None
+        if bare == "ga":  # `5 ga teng` — qo'shimcha; gektar faqat ifoda oxirida
+            unit = unit and k + 1 == len(group) and at + k + 1 == len(tokens)
         joined = _OPERATOR_END.search(token(k - 1)) or (
             _OPERATOR_START.match(token(k + 1)) and not token(k + 1).startswith(("-", "–", "—"))
         )

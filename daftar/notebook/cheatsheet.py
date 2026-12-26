@@ -1,4 +1,4 @@
-"""Matematika qo'llanmasi: chatda qanday yozilsa, daftarda qanday chiqishi — yonma-yon rasmda.
+"""Matematika va fizika qo'llanmasi: chatda qanday yozilsa, daftarda qanday chiqishi — yonma-yon rasmda.
 
 O'ng ustun aynan dvigatelning o'zi bilan chiziladi, shuning uchun rasm bot yozuvidan farq qilmaydi.
 """
@@ -76,6 +76,62 @@ SHEETS: tuple[Sheet, ...] = (
             "[uchburchak ABC AB=3 BC=5 AC=4]",
         ),
     ),
+    Sheet(
+        "Fizika: masala, birlik, jadval",
+        (
+            "Berilgan:\nr = 10 sm = 0,1 m\nm = 2 kg\nv = 5 m/s\nTopish kerak: F = ?\n"
+            "Yechish:\nF = mv^2/r\nF = 2*5^2/0,1 = 500 N\nJavob: F = 500 N",
+            "g = 9,8 m/s2, ρ = 8,8*10^3 kg/m3",
+            "c = 4200 J/(kg*K), A = 5 N*m",
+            "ε0 = 8,85*10^-12 F/m, φ1 - φ2 = 5 V",
+            "t_o'rt = 0,6 s, F_ishq = 2 N",
+            "a = 2S/t^2 = const",
+            "| T/r | Vaqt, s | << | a, m/s2 |\n| ^^ | t1 | t2 | ^^ |\n| 1 | 0,60 | 0,61 | 1,08 |",
+            "A) 2 N B) 5 N C) 10 N D) 20 N",
+        ),
+    ),
+    Sheet(
+        "Fizika: kuchlar",
+        (
+            "[kuchlar N mg F Fishq]",
+            "[qiya tekislik 30 N mg Fishq]",
+            "[blok m1 m2 T mg]",
+            "[mayatnik l 30 T mg]",
+            "[prujina k m F]",
+            "[richag F1 F2 l1 l2]",
+        ),
+    ),
+    Sheet(
+        "Fizika: harakat va grafiklar",
+        (
+            "[otish 45 v0 H L]",
+            "[aylanma v a R]",
+            "[grafik S=2t^2 t=0..3 o'qlar=t,s;S,m]",
+            "[grafik (1;2,1) (2;3,9) (3;6,2) to'g'ri o'qlar=t²,s²;S,m]",
+            "[jarayon 1(1;4) 2(3;4) 3(3;1) 1-2-3-1]",
+        ),
+    ),
+    Sheet(
+        "Fizika: elektr",
+        (
+            "[zanjir ε,r R1 (R2 | R3) A K]",
+            "[zanjir U=100 V (C1 | C2) C3=3 mkF]",
+            "[zanjir ε (R1=4 Om | V) I H L]",
+            "[zaryadlar +Q1 -Q2 r=1,5 m F]",
+            "[zaryadlar uchburchak +Q +Q -Q a=10 sm]",
+            "[maydon +Q -Q]",
+        ),
+    ),
+    Sheet(
+        "Fizika: magnit va optika",
+        (
+            "[magnit]",
+            "[linza F=2 d=3]",
+            "[linza sochuvchi F=2 d=4]",
+            "[ko'zgu 30]",
+            "[sinish 45 n=1,5]",
+        ),
+    ),
 )
 
 _LEFT, _RIGHT, _PAD, _HEAD = 520, 600, 14, 64
@@ -116,7 +172,7 @@ def _wrapped(text: str) -> list[str]:
     return lines
 
 
-@lru_cache(12)
+@lru_cache(32)
 def sheet_png(index: int, font: str = "husnixat", ink: str = "blue") -> bytes:
     """Qo'llanmaning bitta varag'i: chapda chatdagi yozuv, o'ngda daftardagi ko'rinishi (shu chat shriftida)."""
     style = style_of(font, ink)

@@ -7,11 +7,18 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from daftar.engine.math.tables import SUPERSCRIPTS
 from daftar.engine.math.typeset import Box, Curve, Glyph, GlyphSource, Rule
+from daftar.engine.math.units import pretty
 
 Point = tuple[float, float]
 
 _NUMBER = re.compile(r"^\d+(?:[.,]\d+)?")
+_INDEXED = re.compile(
+    r"(?P<base>(?<![^\W\d_])[^\W\d_])(?:_(?P<word>[^\W_]+(?:'[^\W_]+)?)|(?P<digits>\d{1,2})(?![\d.,]*\d))"
+)
+"""Chizmadagi nom: `R1` → R₁, `F_ishq` → F ostida «ishq»."""
+_RAISED = "".join(SUPERSCRIPTS)
 
 
 @dataclass
@@ -129,6 +136,58 @@ class Sketch:
         x = center[0] - measured[0] * size / 2
         y = center[1] - (measured[1] - measured[2]) * size / 2
         self.prims.append(Glyph(text, x, -y, size))
+
+    def note_width(self, text: str, scale: float = 1.0) -> float:
+        return sum(width for _, _, _, width in self._note(text, scale))
+
+    def _note(self, text: str, scale: float) -> list[tuple[str, float, float, float]]:
+        """Yozuv bo'laklari: (matn, o'lchami, asosiy chiziqdan balandligi, kengligi)."""
+        text = pretty(text)
+        pieces: list[tuple[str, int]] = []
+        position = 0
+        for match in _INDEXED.finditer(text):
+            pieces += [(text[position : match.end("base")], 0), (match["word"] or match["digits"], -1)]
+            position = match.end()
+        for part in re.findall(rf"[{_RAISED}]+|[^{_RAISED}]+", text[position:]):
+            raised = part[0] in SUPERSCRIPTS
+            pieces.append(("".join(SUPERSCRIPTS[ch] for ch in part) if raised else part, int(raised)))
+        out = []
+        for piece, level in pieces:
+            size = self.size * scale * (0.68 if level else 1.0)
+            shown = self.glyphs.printed(piece, always=True)
+            measured = self.glyphs.measure(shown)
+            if measured:
+                rise = {0: 0.0, 1: 0.32, -1: -0.16}[level] * self.size * scale
+                out.append((shown, size, rise, measured[0] * size))
+        return out
+
+    def note(
+        self, text: str, at: Point, scale: float = 1.0, anchor: float = 0.5, vector: bool = False
+    ) -> None:
+        """Indeksli yozuv (`R1`, `F_ishq`, `9,8 m/s2`); `anchor`: 0 — `at` dan o'ngga, 1 — chapga, 0.5 — o'rtada.
+
+        `vector` — nomning asosiy harfi ustida strelka (`mg` da — faqat g ustida).
+        """
+        pieces = self._note(text, scale)
+        if not pieces:
+            return
+        size = pieces[0][1]
+        _, top, bottom = self.glyphs.measure(pieces[0][0]) or (0.0, 0.7, 0.0)
+        x = at[0] - sum(w for *_, w in pieces) * anchor
+        y = at[1] - (top - bottom) * size / 2
+        if vector:
+            last = max(i for i, (_, _, rise, _) in enumerate(pieces) if not rise or i == 0)
+            end = x + sum(width for *_, width in pieces[: last + 1])
+            letter, top, _ = self.glyphs.measure(pieces[last][0][-1]) or (0.4, 0.5, 0.0)
+            line, pen = y + (max(top, 0.45) + 0.16) * size, self.size * 0.045
+            a, b, head = end - letter * size * 0.95, end + 0.04 * size, 0.12 * size
+            self.prims.append(Rule(a, -line, b, -line, pen))
+            self.prims.append(
+                Curve(((b - head, -line - head * 0.7), (b, -line), (b - head, -line + head * 0.7)), pen)
+            )
+        for shown, piece_size, rise, piece_width in pieces:
+            self.prims.append(Glyph(shown, x, -(y + rise), piece_size))
+            x += piece_width
 
     def arrow(self, a: Point, b: Point, width: float = 1.0) -> None:
         """`b` uchida strelkasi bor chiziq."""

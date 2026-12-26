@@ -2,7 +2,7 @@
 
 Shakl alohida qatorda, kvadrat qavs ichida yoziladi: nomi, uchlari va `kalit=qiymat` lar.
 Natija — formula qutisi (`Box`): chiziqlar qalamda, harf va sonlar ruchkada chiziladi.
-Grafik, vektor va koordinata chizmalari — `plot.py` da.
+Grafik, vektor va koordinata chizmalari — `plot.py` da, fizika chizmalari — `physics.py` da.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 
 from daftar.engine.math.typeset import Box, GlyphSource
+from daftar.engine.physics import PHYSICS, PHYSICS_CONTENT
 from daftar.engine.plot import PLOTS, compile_function
 from daftar.engine.sketch import Point, Sketch, Spec, center_of, lerp
 
@@ -392,6 +393,7 @@ SHAPES: dict[str, Callable[[Sketch, Spec], None]] = {
     "perpendikulyar": _perpendicular,
     "to'plam": _sets,
     **PLOTS,
+    **PHYSICS,
     "uchburchak": _triangle,
     "kvadrat": _square,
     "to'rtburchak": _rectangle,
@@ -415,12 +417,14 @@ SHAPES: dict[str, Callable[[Sketch, Spec], None]] = {
 
 
 _CONTENT = {
+    **PHYSICS_CONTENT,
     "to'g'ri": re.compile(r"^chiziq\s+\S{1,5}$"),
     "parallel": re.compile(r"^[^\W\d_]\d?\s+[^\W\d_]\d?(?:\s+[^\W\d_]\d?)?(?:\s+\w+=\d+)?$"),
     "perpendikulyar": re.compile(r"^(?:[^\W\d_]\d?\s+[^\W\d_]\d?)?$"),
     "to'plam": _SETS,
     "birlik": re.compile(r"^aylana\b"),
     "o'q": re.compile(r"\d"),
+    "jarayon": re.compile(r"[A-Z\d]\s*\("),
     "koordinata": re.compile(r"^[^\W\d_][\d₀-₉]*'?\s*\("),
     "vektor": re.compile(r"\("),
     "fazo": re.compile(r"\("),
@@ -442,7 +446,7 @@ def parse_shape(line: str) -> Spec | None:
     options = dict(_OPTION.findall(raw))
     rest = _OPTION.sub(" ", raw).split()
     labels: list[str] = []
-    if rest and name not in PLOTS:
+    if rest and name not in PLOTS and name not in PHYSICS:
         word = rest[0]
         labels = ["-"] if word == "-" else re.findall(r"[^\W\d_][\d₁']*", word)
     return Spec(name, labels, options, raw)
