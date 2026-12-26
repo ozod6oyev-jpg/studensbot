@@ -23,7 +23,7 @@ from daftar.engine.style import Paper
 from daftar.moodle.dates import TASHKENT
 from daftar.store import MoodleCourse, MoodleItem, MoodleProfile
 from tests.fake_moodle import COURSE, QUIZ, FakeMoodle
-from tests.test_bot import OWNER, Harness
+from tests.test_bot import OWNER, STRANGER, Harness
 from tests.test_quiz_flow import buttons, connect, texts
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=TASHKENT)
@@ -116,8 +116,11 @@ def test_begin_assignment_selects_course_notebook(tmp_path: Path):
 class Clock:
     """Trigger aylanishini berilgan vaqtda bajaradi va shu paytda ketgan so'rovlarni qaytaradi."""
 
-    def __init__(self, h: Harness, minutes: int = 60) -> None:
+    def __init__(self, h: Harness, minutes: int = 60, *, greeted: bool = True) -> None:
         self.h = h
+        if greeted:  # testlar haqiqiy 1-yanvarda yuritilsa ham tabrik aralashmasin
+            for year in (datetime.now(TASHKENT).year, datetime.now(TASHKENT).year + 1):
+                h.store.mark_sent(OWNER, f"new-year-{year}")
         self.triggers = Triggers(h.bot, h.store, replace(h.dp["config"], moodle_sync_minutes=minutes))
 
     def at(self, now: datetime) -> list[TelegramMethod[Any]]:
@@ -208,6 +211,34 @@ def test_wrong_password_stops_auto_sync_and_tells_once(tmp_path: Path):
         clock, now, logins = Clock(h), datetime.now(TASHKENT), site.logins
         assert "Avtomatik tekshiruv to'xtadi" in texts(clock.at(now + timedelta(hours=2)))
         assert clock.at(now + timedelta(hours=4)) == [] and site.logins == logins + 1
+
+
+def test_new_year_greeting_once_per_person(tmp_path: Path):
+    h = Harness(tmp_path)
+    h.store.save_moodle_profile(MoodleProfile(STRANGER, "http://localhost:1", "u", full_name="SARVARJON ASXATOV"))  # type: ignore[attr-defined]
+    midnight = datetime(2027, 1, 1, 0, 0, tzinfo=TASHKENT)
+    clock = Clock(h, 0, greeted=False)
+    assert clock.at(midnight - timedelta(minutes=1)) == []
+    calls = clock.at(midnight)
+    assert [c.chat_id for c in calls if isinstance(c, SendMessage)] == [OWNER, STRANGER]
+    assert "Yangi yil muborak!" in texts(calls[:1]) and "Yangi yil muborak, Sarvarjon!" in texts(calls[1:])
+    assert "2027-yil" in texts(calls)
+    assert clock.at(midnight + timedelta(minutes=1)) == []
+    assert Clock(h, 0, greeted=False).at(midnight + timedelta(hours=9)) == [], "qayta ishga tushganda takrorlanmaydi"
+    assert len(clock.at(datetime(2028, 1, 1, 15, 0, tzinfo=TASHKENT))) == 2, "keyingi yil, kechikib bo'lsa ham"
+    assert clock.at(datetime(2029, 1, 2, 0, 0, tzinfo=TASHKENT)) == []
+
+
+def test_own_deadline_survives_sync(tmp_path: Path):
+    """Saytda muddati yo'q testga qo'yilgan muddat sinxronlashdan keyin ham qoladi; saytniki chiqsa, o'shanisi olinadi."""
+    with FakeMoodle() as site:
+        h = connect(tmp_path, site)
+        h.store.conn.execute("UPDATE moodle_items SET closes_at = '1 January 2027, 12:00 AM'")
+        h.press(MoodleCb(action="sync").pack())
+        assert h.store.moodle_item(OWNER, QUIZ).closes_at == "1 January 2027, 12:00 AM"  # type: ignore[attr-defined]
+        site.closes = "Sunday, 10 January 2027, 9:00 AM"
+        h.press(MoodleCb(action="sync").pack())
+        assert h.store.moodle_item(OWNER, QUIZ).closes_at == "10 January 2027, 9:00 AM"  # type: ignore[attr-defined]
 
 
 def test_sync_result_does_not_undo_user_changes(tmp_path: Path):

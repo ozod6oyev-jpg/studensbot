@@ -326,6 +326,13 @@ class Store:
             (chat_id, moodle_item_id, closes, hours),
         )
 
+    def was_sent(self, chat_id: int, key: str) -> bool:
+        query = "SELECT 1 FROM sent_once WHERE chat_id = ? AND key = ?"
+        return self.conn.execute(query, (chat_id, key)).fetchone() is not None
+
+    def mark_sent(self, chat_id: int, key: str) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO sent_once (chat_id, key) VALUES (?, ?)", (chat_id, key))
+
     def mark_synced(self, chat_id: int, username: str, at: float | None, error: str | None) -> None:
         """Faqat sinxronlash natijasini yozadi: shu orada o'zgargan filtr yoki o'chirilgan profil tiklanib qolmaydi."""
         self.conn.execute(

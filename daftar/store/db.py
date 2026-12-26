@@ -119,6 +119,14 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (chat_id, moodle_item_id, closes)
     );
     """,
+    # 6 — bir martalik xabarlar (masalan, `new-year-2027`): qayta ishga tushganda takrorlanmaydi
+    """
+    CREATE TABLE sent_once (
+        chat_id  INTEGER NOT NULL,
+        key      TEXT NOT NULL,
+        PRIMARY KEY (chat_id, key)
+    );
+    """,
 ]
 
 

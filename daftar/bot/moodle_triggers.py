@@ -1,4 +1,4 @@
-"""Avtomatik triggerlar: Moodle'ni o'zi tekshirib turish va muddat yaqinlashganda eslatish.
+"""Avtomatik triggerlar: Moodle'ni o'zi tekshirib turish, muddat yaqinlashganda eslatish, yangi yil tabrigi.
 
 Har daqiqada bir aylanadi; holat bazada saqlanadi, shuning uchun bot qayta ishga tushsa ham
 eslatma takrorlanmaydi va tekshiruv vaqti yo'qolmaydi.
@@ -37,6 +37,16 @@ def is_quiet(now: datetime) -> bool:
     return now.hour >= 23 or now.hour < 8
 
 
+def new_year_text(year: int, full_name: str) -> str:
+    name = f", {full_name.split()[0].capitalize()}" if full_name.strip() else ""
+    return (
+        f"🎄✨ Yangi yil muborak{name}! ✨🎄\n\n"
+        f"{year}-yil sizga sog'lik, omad va a'lo baholar olib kelsin.\n"
+        "Har bir topshiriq o'z vaqtida bitsin, har bir imtihon yengil o'tsin! 🎓\n\n"
+        "Hurmat bilan, daftar botingiz 📓"
+    )
+
+
 class Triggers:
     def __init__(self, bot: Bot, store: Store, config: Config) -> None:
         self.bot, self.store, self.config = bot, store, config
@@ -53,6 +63,8 @@ class Triggers:
             await asyncio.sleep(TICK_SECONDS)
 
     async def tick(self, now: datetime) -> None:
+        if (now.month, now.day) == (1, 1):
+            await self._greet(now)
         for profile in self.store.moodle_profiles_enabled():  # type: ignore[attr-defined]
             if self._sync_due(profile, now):
                 await self._sync(profile, now)
@@ -63,6 +75,17 @@ class Triggers:
             await self.bot.send_message(chat_id, text, reply_markup=markup, disable_notification=is_quiet(now))
         except (TelegramForbiddenError, TelegramBadRequest) as exc:
             log.info("Xabar yetmadi (%s): %s", chat_id, exc)  # odam botni hali boshlamagan yoki to'xtatgan
+
+    async def _greet(self, now: datetime) -> None:
+        """1-yanvar kirishi bilan (Toshkent vaqti) bot egasi va profil biriktirilganlarga, yiliga bir marta."""
+        profiles = {p.chat_id: p for p in self.store.moodle_profiles_enabled()}  # type: ignore[attr-defined]
+        key = f"new-year-{now.year}"
+        for chat_id in sorted({i for i in self.config.access.ids if i > 0} | profiles.keys()):
+            if self.store.was_sent(chat_id, key):
+                continue
+            name = profiles[chat_id].full_name if chat_id in profiles else ""
+            await self._send(chat_id, new_year_text(now.year, name), None, now)
+            self.store.mark_sent(chat_id, key)
 
     def _sync_due(self, profile: MoodleProfile, now: datetime) -> bool:
         chat_id = profile.chat_id
