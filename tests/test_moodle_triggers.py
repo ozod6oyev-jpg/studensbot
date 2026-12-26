@@ -11,7 +11,8 @@ from typing import Any
 
 import pytest
 from aiogram.exceptions import TelegramForbiddenError
-from aiogram.methods import SendMessage, TelegramMethod
+from aiogram.methods import GetChat, SendMessage, TelegramMethod
+from aiogram.types import Chat
 
 from daftar.bot import ui
 from daftar.bot.moodle import SYNCING, load_boards
@@ -213,6 +214,26 @@ def test_wrong_password_stops_auto_sync_and_tells_once(tmp_path: Path):
         assert clock.at(now + timedelta(hours=4)) == [] and site.logins == logins + 1
 
 
+def test_new_year_greeting_reaches_every_user_by_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Egasi (Moodle profilisiz), profil biriktirilgan odam va profili o'chgan a'zo — har kim o'z ismi bilan."""
+    h = Harness(tmp_path)
+    h.store.save_moodle_profile(MoodleProfile(STRANGER, "http://localhost:1", "u", full_name="O‘KTAM ALIYEV"))  # type: ignore[attr-defined]
+    h.store.add_member(STRANGER, OWNER)
+    h.store.add_member(7777, OWNER)
+    real, names = h.session.make_request, {OWNER: "Bunyod", 7777: "Malika"}
+
+    async def with_names(bot: Any, method: Any, timeout: int | None = None) -> Any:
+        if isinstance(method, GetChat):
+            return Chat(id=int(method.chat_id), type="private", first_name=names[int(method.chat_id)])
+        return await real(bot, method, timeout)
+
+    monkeypatch.setattr(h.session, "make_request", with_names)
+    calls = Clock(h, 0, greeted=False).at(datetime(2027, 1, 1, 0, 0, tzinfo=TASHKENT))
+    greeted = {c.chat_id: c.text.split("!")[0] for c in calls if isinstance(c, SendMessage)}
+    start = "🎄✨ Yangi yil muborak, "
+    assert greeted == {OWNER: start + "Bunyod", STRANGER: start + "O‘ktam", 7777: start + "Malika"}
+
+
 def test_new_year_greeting_once_per_person(tmp_path: Path):
     h = Harness(tmp_path)
     h.store.save_moodle_profile(MoodleProfile(STRANGER, "http://localhost:1", "u", full_name="SARVARJON ASXATOV"))  # type: ignore[attr-defined]
@@ -221,11 +242,12 @@ def test_new_year_greeting_once_per_person(tmp_path: Path):
     assert clock.at(midnight - timedelta(minutes=1)) == []
     calls = clock.at(midnight)
     assert [c.chat_id for c in calls if isinstance(c, SendMessage)] == [OWNER, STRANGER]
-    assert "Yangi yil muborak!" in texts(calls[:1]) and "Yangi yil muborak, Sarvarjon!" in texts(calls[1:])
+    assert "Yangi yil muborak!" in texts(calls) and "Yangi yil muborak, Sarvarjon!" in texts(calls)
     assert "2027-yil" in texts(calls)
     assert clock.at(midnight + timedelta(minutes=1)) == []
     assert Clock(h, 0, greeted=False).at(midnight + timedelta(hours=9)) == [], "qayta ishga tushganda takrorlanmaydi"
-    assert len(clock.at(datetime(2028, 1, 1, 15, 0, tzinfo=TASHKENT))) == 2, "keyingi yil, kechikib bo'lsa ham"
+    late = clock.at(datetime(2028, 1, 1, 15, 0, tzinfo=TASHKENT))
+    assert sum(isinstance(c, SendMessage) for c in late) == 2, "keyingi yil, kechikib bo'lsa ham"
     assert clock.at(datetime(2029, 1, 2, 0, 0, tzinfo=TASHKENT)) == []
 
 

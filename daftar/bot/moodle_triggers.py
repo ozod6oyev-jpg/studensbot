@@ -37,10 +37,9 @@ def is_quiet(now: datetime) -> bool:
     return now.hour >= 23 or now.hour < 8
 
 
-def new_year_text(year: int, full_name: str) -> str:
-    name = f", {full_name.split()[0].capitalize()}" if full_name.strip() else ""
+def new_year_text(year: int, name: str) -> str:
     return (
-        f"🎄✨ Yangi yil muborak{name}! ✨🎄\n\n"
+        f"🎄✨ Yangi yil muborak{f', {name}' if name else ''}! ✨🎄\n\n"
         f"{year}-yil sizga sog'lik, omad va a'lo baholar olib kelsin.\n"
         "Har bir topshiriq o'z vaqtida bitsin, har bir imtihon yengil o'tsin! 🎓\n\n"
         "Hurmat bilan, daftar botingiz 📓"
@@ -77,15 +76,25 @@ class Triggers:
             log.info("Xabar yetmadi (%s): %s", chat_id, exc)  # odam botni hali boshlamagan yoki to'xtatgan
 
     async def _greet(self, now: datetime) -> None:
-        """1-yanvar kirishi bilan (Toshkent vaqti) bot egasi va profil biriktirilganlarga, yiliga bir marta."""
+        """1-yanvar kirishi bilan (Toshkent vaqti) botning hamma foydalanuvchisiga o'z ismi bilan, yiliga bir marta."""
         profiles = {p.chat_id: p for p in self.store.moodle_profiles_enabled()}  # type: ignore[attr-defined]
         key = f"new-year-{now.year}"
-        for chat_id in sorted({i for i in self.config.access.ids if i > 0} | profiles.keys()):
+        owners = {i for i in self.config.access.ids if i > 0}
+        for chat_id in sorted(owners | set(self.store.members()) | profiles.keys()):
             if self.store.was_sent(chat_id, key):
                 continue
-            name = profiles[chat_id].full_name if chat_id in profiles else ""
+            name = await self._first_name(chat_id, profiles.get(chat_id))
             await self._send(chat_id, new_year_text(now.year, name), None, now)
             self.store.mark_sent(chat_id, key)
+
+    async def _first_name(self, chat_id: int, profile: MoodleProfile | None) -> str:
+        """Moodle'dagi ismi («BUNYODBEK HAMID ...» → «Bunyodbek»), bo'lmasa Telegram'dagi ismi."""
+        if profile is not None and profile.full_name.strip():
+            return profile.full_name.split()[0].capitalize()
+        try:
+            return (getattr(await self.bot.get_chat(chat_id), "first_name", None) or "").strip()[:60]
+        except (TelegramForbiddenError, TelegramBadRequest):
+            return ""
 
     def _sync_due(self, profile: MoodleProfile, now: datetime) -> bool:
         chat_id = profile.chat_id
